@@ -97,9 +97,9 @@ pub async fn check_overlay_status() -> OverlayUpdateStatus {
 }
 
 async fn fetch_upstream_identity() -> Result<(String, String)> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()?;
+    let client = xai_grok_extra_ca::build_reqwest_client(|builder| {
+        builder.timeout(std::time::Duration::from_secs(20))
+    })?;
     let source_rev = client
         .get(UPSTREAM_SOURCE_REV_URL)
         .send()

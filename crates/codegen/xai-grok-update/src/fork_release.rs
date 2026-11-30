@@ -114,10 +114,11 @@ pub async fn run_fork_auto_update_if_available() -> Result<bool> {
 }
 
 fn api_client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .user_agent(USER_AGENT)
-        .build()?)
+    Ok(xai_grok_extra_ca::build_reqwest_client(|builder| {
+        builder
+            .timeout(std::time::Duration::from_secs(30))
+            .user_agent(USER_AGENT)
+    })?)
 }
 
 async fn fetch_release(tag: Option<&str>) -> Result<GhRelease> {
