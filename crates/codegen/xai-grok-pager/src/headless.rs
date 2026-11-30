@@ -897,6 +897,24 @@ pub async fn run_single_turn(
             &scoring_tools,
         )
         .await;
+        // Same uncertain-route effort tie-break as the interactive turn
+        // hook (auto thinking only; fail-open).
+        if matches!(
+            systemone_cfg.thinking,
+            xai_grok_systemone::ThinkingMode::Auto
+        ) && decision.uncertain.unwrap_or(false)
+        {
+            if let Some((effort, _conf)) = xai_grok_systemone::decide::decide_effort_tiebreak(
+                &task_text,
+                decision.effort,
+                decision.confidence,
+                &systemone_cfg,
+            )
+            .await
+            {
+                decision.effort = effort;
+            }
+        }
         let (_suggestions, prune) =
             xai_grok_systemone::suggest_and_maybe_prune(&task_text, &mut decision, &systemone_cfg);
         systemone_prune = prune;

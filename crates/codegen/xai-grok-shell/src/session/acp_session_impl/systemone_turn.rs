@@ -124,9 +124,35 @@ impl super::SessionActor {
                     description,
                 }),
         );
-        let decision =
-            xai_grok_systemone::route::route_for_task_with_tools(&text, "turn", &cfg, &scoring_tools)
-                .await;
+        let mut decision = xai_grok_systemone::route::route_for_task_with_tools(
+            &text,
+            "turn",
+            &cfg,
+            &scoring_tools,
+        )
+        .await;
+        // Uncertain route + auto thinking: ask the SystemOne decider to
+        // break the effort tie (the typed /decide surface's first in-loop
+        // caller). Fail-open: the routed effort stands unless the decider
+        // is at least as confident in a different level.
+        if matches!(thinking_mode, ThinkingMode::Auto) && decision.uncertain.unwrap_or(false) {
+            if let Some((effort, conf)) = xai_grok_systemone::decide::decide_effort_tiebreak(
+                &text,
+                decision.effort,
+                decision.confidence,
+                &cfg,
+            )
+            .await
+            {
+                tracing::info!(
+                    "systemone: decide tie-break moved effort {} -> {} (decide confidence {:.2})",
+                    decision.effort.as_str(),
+                    effort.as_str(),
+                    conf,
+                );
+                decision.effort = effort;
+            }
+        }
         // Resolve the two independent controls. Thinking resolution is a pure
         // function of the mode + decision — model selection never influences
         // it, and thinking never influences model selection.

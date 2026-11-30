@@ -39,6 +39,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use crate::config::SystemOneConfig;
+use crate::route::Effort;
 
 /// The answer type that was resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -711,6 +712,72 @@ pub async fn batch(
     })
 }
 
+/// Criteria descriptions for the effort tie-break `choice` question
+/// (`Effort` levels minus `Off`: a working turn never wants no effort).
+fn effort_tiebreak_criteria() -> serde_json::Value {
+    serde_json::json!({
+        "low": "trivial, mechanical, one-step task",
+        "medium": "ordinary multi-step task",
+        "high": "complex or ambiguous task needing care",
+        "xhigh": "very hard or high-risk task needing deep investigation",
+        "ultra": "the hardest tasks: long, ambiguous, high-stakes, many moving parts",
+    })
+}
+
+/// Pure gate for the effort tie-break: the decider's winner replaces the
+/// routed effort only when it parses to a real level, differs from the
+/// routed one, and the decider is at least as confident as the router was.
+fn tiebreak_pick(
+    routed: Effort,
+    route_confidence: Option<f64>,
+    decision: &DecideDecision,
+) -> Option<(Effort, f64)> {
+    let winner = Effort::parse(&decision.winner)?;
+    if winner.as_str() == "off" || winner.as_str() == routed.as_str() {
+        return None;
+    }
+    if decision.confidence < route_confidence.unwrap_or(0.0) {
+        return None;
+    }
+    Some((winner, decision.confidence))
+}
+
+/// Ask the SystemOne decider to break an uncertain route's effort tie.
+///
+/// The router flags low-margin verdicts `uncertain`; until now nothing in
+/// a live turn acted on that flag, and the typed [`decide`] surface had no
+/// in-loop caller at all (only the explicit `grok-local decide` command).
+/// This is that caller: a `choice` question over the effort levels,
+/// answered by the D1 decision models. Fail-open by contract (unlike
+/// [`decide`]): any error, an unparsable winner, or a less-confident
+/// decider returns `None` and the routed effort stands. Callers gate on
+/// the route's `uncertain` flag and on thinking mode `Auto` (a pinned
+/// level stands the router down on effort entirely, so a tie-break would
+/// be discarded anyway).
+pub async fn decide_effort_tiebreak(
+    task: &str,
+    routed: Effort,
+    route_confidence: Option<f64>,
+    cfg: &SystemOneConfig,
+) -> Option<(Effort, f64)> {
+    let task_snippet: String = task.chars().take(1500).collect();
+    let state = format!(
+        "Task: {task_snippet}\nRouter verdict: effort={} with confidence {:.2}, flagged uncertain.",
+        routed.as_str(),
+        route_confidence.unwrap_or(0.0),
+    );
+    let decision = decide(
+        &state,
+        "The task router is uncertain about the effort tier for this task.          Choose the effort tier the agent should use.",
+        effort_tiebreak_criteria(),
+        DecideType::Choice,
+        cfg,
+    )
+    .await
+    .ok()?;
+    tiebreak_pick(routed, route_confidence, &decision)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1268,6 +1335,59 @@ Connection: close
         );
         let sent: serde_json::Value = serde_json::from_slice(&raw).expect("request body is JSON");
         assert_eq!(sent["items"], serde_json::Value::Array(items));
+    }
+
+    fn decide_decision(winner: &str, confidence: f64) -> DecideDecision {
+        DecideDecision {
+            decision_type: DecideType::Choice,
+            winner: winner.to_string(),
+            distribution: vec![(winner.to_string(), confidence)],
+            confidence,
+            latency_ms: Some(1.0),
+            backend: Some("mock".to_string()),
+        }
+    }
+
+    #[test]
+    fn tiebreak_pick_applies_a_more_confident_different_winner() {
+        let d = decide_decision("high", 0.7);
+        assert_eq!(
+            tiebreak_pick(Effort::Medium, Some(0.4), &d).map(|(e, c)| (e.as_str(), c)),
+            Some(("high", 0.7))
+        );
+    }
+
+    #[test]
+    fn tiebreak_pick_keeps_route_when_decider_is_less_confident() {
+        let d = decide_decision("high", 0.3);
+        assert_eq!(tiebreak_pick(Effort::Medium, Some(0.4), &d), None);
+    }
+
+    #[test]
+    fn tiebreak_pick_keeps_route_on_same_or_unusable_winner() {
+        let same = decide_decision("medium", 0.9);
+        assert_eq!(tiebreak_pick(Effort::Medium, Some(0.4), &same), None);
+        let off = decide_decision("off", 0.9);
+        assert_eq!(tiebreak_pick(Effort::Medium, Some(0.4), &off), None);
+        let junk = decide_decision("enormous", 0.9);
+        assert_eq!(tiebreak_pick(Effort::Medium, Some(0.4), &junk), None);
+    }
+
+    #[tokio::test]
+    async fn effort_tiebreak_posts_choice_to_decide_endpoint() {
+        let (port, seen) = spawn_mock_shim(
+            r#"{"type":"choice","label":"high","probabilities":{"low":0.1,"medium":0.2,"high":0.7},"confidence":0.7,"backend":"mock","latency_ms":1.0}"#,
+        )
+        .await;
+        let cfg = cfg_with_port(port);
+        let got =
+            decide_effort_tiebreak("fix the race condition", Effort::Medium, Some(0.4), &cfg).await;
+        assert_eq!(got.map(|(e, c)| (e.as_str(), c)), Some(("high", 0.7)));
+        let (request_line, _raw) = seen.lock().unwrap().clone();
+        assert!(
+            request_line.contains("POST /v1/systemone/decide"),
+            "hits the decide endpoint: {request_line}"
+        );
     }
 
     fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
