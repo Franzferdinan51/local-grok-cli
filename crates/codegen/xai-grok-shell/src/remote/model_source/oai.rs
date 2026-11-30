@@ -58,7 +58,7 @@ impl ModelSource for OaiModelSource {
                         BackendError::Auth("No auth credentials for cli-chat-proxy".into())
                     })?;
                 request = request
-                    .header("Authorization", format!("Bearer {}", &auth.key))
+                    .header("Authorization", format!("Bearer {}", auth.key))
                     .header("X-XAI-Token-Auth", "xai-grok-cli")
                     .header("x-userid", &auth.user_id)
                     .header("x-grok-client-version", xai_grok_version::VERSION)
@@ -174,9 +174,11 @@ mod tests {
             ListModelsEndpoint::from_endpoints(&default, ModelFetchAuth::ApiKey).url,
             "http://127.0.0.1:1234/v1/models"
         );
-        let mut no_custom = EndpointsConfig::default();
-        no_custom.models_base_url = None;
-        no_custom.xai_api_base_url = "https://inference.acme-corp.example/xai/v1".to_owned();
+        let no_custom = EndpointsConfig {
+            models_base_url: None,
+            xai_api_base_url: "https://inference.acme-corp.example/xai/v1".to_owned(),
+            ..Default::default()
+        };
         let api = ListModelsEndpoint::from_endpoints(&no_custom, ModelFetchAuth::ApiKey);
         // GROK_LOCAL: local inference is the default, so the models list
         // comes from the local server even when `xai_api_base_url` is set.

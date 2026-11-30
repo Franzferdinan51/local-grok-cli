@@ -1121,17 +1121,17 @@ pub(crate) fn spawn_capturing_gateway_loop(
                     }
                     let _ = args.response_tx.send(Ok(()));
                 }
-                xai_acp_lib::AcpClientMessage::ExtNotification(args) => {
-                    if args.request.method.as_ref() == "x.ai/session_notification" {
-                        let params: serde_json::Value =
-                            serde_json::from_str(args.request.params.get()).unwrap_or_default();
-                        xai_captured.lock().unwrap().push(
-                            params
-                                .get("update")
-                                .cloned()
-                                .unwrap_or(serde_json::Value::Null),
-                        );
-                    }
+                xai_acp_lib::AcpClientMessage::ExtNotification(args)
+                    if args.request.method.as_ref() == "x.ai/session_notification" =>
+                {
+                    let params: serde_json::Value =
+                        serde_json::from_str(args.request.params.get()).unwrap_or_default();
+                    xai_captured.lock().unwrap().push(
+                        params
+                            .get("update")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                    );
                 }
                 _ => {}
             }

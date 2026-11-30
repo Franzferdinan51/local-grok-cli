@@ -14,18 +14,20 @@ use std::collections::BTreeSet;
 /// The fork's `EndpointsConfig::default()` points at local LM Studio, which
 /// takes the local-inference short-circuit instead of the mock endpoint.
 fn remote_endpoints() -> config::EndpointsConfig {
-    let mut endpoints = config::EndpointsConfig::default();
-    endpoints.cli_chat_proxy_base_url = Some("https://cli-chat-proxy.grok.com/v1".to_owned());
-    endpoints.models_base_url = None;
-    endpoints.models_list_url = None;
-    endpoints.deployment_key = None;
-    endpoints
+    config::EndpointsConfig {
+        cli_chat_proxy_base_url: Some("https://cli-chat-proxy.grok.com/v1".to_owned()),
+        models_base_url: None,
+        models_list_url: None,
+        deployment_key: None,
+        ..Default::default()
+    }
 }
 
 fn remote_config() -> config::Config {
-    let mut cfg = config::Config::default();
-    cfg.endpoints = remote_endpoints();
-    cfg
+    config::Config {
+        endpoints: remote_endpoints(),
+        ..Default::default()
+    }
 }
 
 fn test_manager() -> ModelsManager {
@@ -2034,9 +2036,11 @@ fn prefetch_env_resolves_when_remote_fetch_enabled() {
         ..config::EndpointsConfig::default()
     };
     assert!(resolve_prefetch_inputs_from_parts(None, endpoints, true).is_some());
-    let mut remote_only = config::EndpointsConfig::default();
-    remote_only.cli_chat_proxy_base_url = Some("https://cli-chat-proxy.grok.com/v1".to_owned());
-    remote_only.models_base_url = None;
+    let remote_only = config::EndpointsConfig {
+        cli_chat_proxy_base_url: Some("https://cli-chat-proxy.grok.com/v1".to_owned()),
+        models_base_url: None,
+        ..Default::default()
+    };
     assert!(
         resolve_prefetch_inputs_from_parts(None, remote_only, true).is_none(),
         "no credentials and no custom/local endpoint must stay a no-prefetch launch",

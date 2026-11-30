@@ -560,7 +560,7 @@ pub(super) fn render_version_badge(
     match &mode {
         VersionBadgeMode::Full { .. } => {
             spans.push(Span::styled("Grok Local  ", product));
-            spans.push(Span::styled(xai_grok_version::LOCAL_VERSION, ver.clone()));
+            spans.push(Span::styled(xai_grok_version::LOCAL_VERSION, ver));
             spans.push(sep.clone());
             spans.push(Span::styled("Grok Build  ", product));
             spans.push(Span::styled(
@@ -578,7 +578,7 @@ pub(super) fn render_version_badge(
         }
         VersionBadgeMode::HeroInline => {
             spans.push(Span::styled("Grok Local  ", product));
-            spans.push(Span::styled(xai_grok_version::LOCAL_VERSION, ver.clone()));
+            spans.push(Span::styled(xai_grok_version::LOCAL_VERSION, ver));
             spans.push(sep.clone());
             spans.push(Span::styled("Grok Build  ", product));
             spans.push(Span::styled(xai_grok_version::VERSION, ver));

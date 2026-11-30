@@ -101,10 +101,10 @@ pub fn find_protoc() -> anyhow::Result<Option<PathBuf>> {
                     // Windows: shebang wrappers are not CreateProcess-able; try a
                     // `dotslash` .cmd trampoline before giving up on the wrapper.
                     let abs = dir.join("bin/protoc");
-                    if let Some(cmd) = windows_dotslash_trampoline(&abs) {
-                        if check_protoc_good(&cmd).is_ok() {
-                            return Ok(Some(cmd));
-                        }
+                    if let Some(cmd) = windows_dotslash_trampoline(&abs)
+                        && check_protoc_good(&cmd).is_ok()
+                    {
+                        return Ok(Some(cmd));
                     }
                     // bin/protoc exists but can't execute — likely the dotslash wrapper
                     // in an environment without dotslash (e.g. Bazel remote execution).
