@@ -14,12 +14,9 @@ pub const DEFAULT_MODELS_JSON: &str = include_str!("../default_models.json");
 #[derive(serde::Deserialize)]
 struct DefaultModels {
     default: String,
-    /// Falls back to `default` if not specified in JSON.
-    web_search: Option<String>,
-    /// Falls back to `default` if not specified in JSON.
-    image_description: Option<String>,
-    /// Falls back to `default` if not specified in JSON.
-    session_summary: Option<String>,
+    // The JSON also carries per-role keys (web_search, image_description,
+    // session_summary); they are intentionally not decoded here — every role
+    // resolves to the single local default model (see the accessors below).
     models: Vec<DefaultModelEntry>,
 }
 
