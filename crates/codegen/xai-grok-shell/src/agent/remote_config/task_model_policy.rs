@@ -96,15 +96,23 @@ fn classify(snapshot: &TaskModelCatalogSnapshot) -> TaskCatalogClassification {
 
 pub(crate) fn resolve_presentation(
     inheritance_enabled: bool,
+    model_pinned: bool,
     snapshot: TaskModelCatalogSnapshot,
 ) -> TaskModelPresentation {
     let classification = classify(&snapshot);
-    let selection =
-        if inheritance_enabled && classification == TaskCatalogClassification::FirstPartyOnly {
-            TaskModelSelection::Inherited
-        } else {
-            TaskModelSelection::Selectable
-        };
+    // P0-1: under SystemOne `model_selection = "pinned"` the set model is
+    // the only model. The latch resolves to Inherited unconditionally, so
+    // a tool- or workflow-supplied subagent model is rejected at
+    // admission and the child inherits the parent's pinned model. This
+    // deliberately bypasses the FirstPartyOnly catalog gate, which can
+    // never engage on a local (non-xAI) catalog.
+    let selection = if model_pinned
+        || (inheritance_enabled && classification == TaskCatalogClassification::FirstPartyOnly)
+    {
+        TaskModelSelection::Inherited
+    } else {
+        TaskModelSelection::Selectable
+    };
     TaskModelPresentation {
         selection,
         model_slugs: snapshot
@@ -127,9 +135,16 @@ pub(crate) async fn latch_task_model_presentation(
             .await;
     }
     let snapshot = models_manager.task_model_catalog_snapshot(inputs.remote_fetch_enabled);
-    let mut presentation = resolve_presentation(inputs.inheritance.value, snapshot);
+    let model_pinned = xai_grok_systemone::SystemOneConfig::load().model_selection
+        == xai_grok_systemone::ModelSelection::Pinned;
+    let mut presentation = resolve_presentation(inputs.inheritance.value, model_pinned, snapshot);
     if let Some(selection) = inputs.forked_selection {
         presentation.selection = selection;
+    }
+    if model_pinned {
+        // A verbatim fork mirrors its parent's selection, but the pin
+        // outranks the mirror: under pinned, every latch is Inherited.
+        presentation.selection = TaskModelSelection::Inherited;
     }
     presentation
 }
