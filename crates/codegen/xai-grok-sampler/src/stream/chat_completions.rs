@@ -11,7 +11,7 @@ use futures_util::stream::{BoxStream, Stream};
 
 use xai_grok_sampling_types::{
     AssistantItem, ChatCompletionChunk, ConversationItem, ConversationResponse,
-    ResponseModelMetadata, SamplingError, StopReason, TokenUsage, ToolCall,
+    DoomLoopRecoveryPolicy, ResponseModelMetadata, SamplingError, StopReason, TokenUsage, ToolCall,
 };
 
 use crate::events::{SamplingChannel, SamplingErrorInfo, SamplingEvent};
@@ -25,6 +25,30 @@ pub fn stream_chat_completions<'a>(
     model_metadata: Option<ResponseModelMetadata>,
     request_id: RequestId,
     idle_timeout: Duration,
+) -> impl Stream<Item = SamplingEvent> + Send + 'a {
+    stream_chat_completions_with_local_doom_loop(
+        raw_stream,
+        model_metadata,
+        request_id,
+        idle_timeout,
+        None,
+    )
+}
+
+/// [`stream_chat_completions`] with the local doom-loop detector armed.
+///
+/// Chat Completions backends (e.g. LM Studio) never return the
+/// server-reported doom-loop triggers the Responses path relies on, so
+/// when `policy` is `Some` this transform runs a local tail-repetition
+/// detector over the reasoning stream and aborts with
+/// `SamplingError::DoomLoopDetected` — the exact failure the session
+/// recovery path already handles — on a confident signal.
+pub fn stream_chat_completions_with_local_doom_loop<'a>(
+    raw_stream: BoxStream<'a, Result<ChatCompletionChunk, SamplingError>>,
+    model_metadata: Option<ResponseModelMetadata>,
+    request_id: RequestId,
+    idle_timeout: Duration,
+    policy: Option<DoomLoopRecoveryPolicy>,
 ) -> impl Stream<Item = SamplingEvent> + Send + 'a {
     async_stream::stream! {
         let decode_region = crate::span_timing::Region::from_span(tracing::info_span!(
@@ -62,6 +86,9 @@ pub fn stream_chat_completions<'a>(
 
         let mut content_acc = String::new();
         let mut reasoning_acc = String::new();
+        // Local doom-loop detector, armed only when a recovery policy is in scope.
+        let mut doom_detector =
+            policy.is_some().then(crate::local_doom_loop::LocalDoomLoopDetector::new);
         // Tool call deltas keyed by positional index; each entry is (id, name, arguments_buffer)
         // The first chunk for an index carries the id and name and starts the arguments buffer; later chunks append to arguments only
         let mut tool_call_acc: BTreeMap<u32, (String, String, String)> = BTreeMap::new();
@@ -177,6 +204,29 @@ pub fn stream_chat_completions<'a>(
                         text: thought,
                         chunk_index,
                     };
+
+                    // A confident local tail-repetition signal aborts the attempt,
+                    // mirroring the Responses path's server-reported abort.
+                    if let Some(detector) = doom_detector.as_mut()
+                        && let Some(signal) = detector.observe(&reasoning_acc)
+                        && let Some(policy) = policy
+                        && policy.is_confident(&signal)
+                    {
+                        let raw = signal.raw.clone();
+                        yield SamplingEvent::DoomLoopSignals {
+                            request_id: request_id.clone(),
+                            triggers: vec![raw.clone()],
+                        };
+                        let err = SamplingError::DoomLoopDetected {
+                            triggers: vec![raw],
+                            aborted_at_chunk: Some(chunk_index),
+                        };
+                        yield SamplingEvent::Failed {
+                            request_id: request_id.clone(),
+                            error: SamplingErrorInfo::from(&err),
+                        };
+                        return;
+                    }
                 }
 
                 for tc_delta in delta.tool_calls.into_iter() {
@@ -352,6 +402,16 @@ mod tests {
             usage: None,
             system_fingerprint: None,
         }
+    }
+
+    fn reasoning_chunk(text: &str) -> ChatCompletionChunk {
+        make_chunk(vec![ChatChunkDelta {
+            role: Some(Role::Assistant),
+            content: None,
+            reasoning_content: Some(text.to_string()),
+            tool_calls: vec![],
+            tool_call_id: None,
+        }])
     }
 
     fn text_chunk(text: &str) -> ChatCompletionChunk {
@@ -868,6 +928,127 @@ mod tests {
         match events.last().unwrap() {
             SamplingEvent::Completed { response, .. } => {
                 assert_eq!(response.cost_usd_ticks, Some(99));
+            }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+    }
+
+    /// With a policy armed, reasoning that collapses into a tight repeated
+    /// sentence aborts mid-stream: DoomLoopSignals, then Failed(DoomLoopDetected),
+    /// and the remaining chunks are never consumed.
+    #[tokio::test]
+    async fn local_doom_loop_aborts_repetitive_reasoning() {
+        // 59-char sentence; each chunk carries 4 repeats (~236 chars), so the
+        // detector trips on the very first chunk.
+        let sentence = "I keep going in circles and cannot make any progress here. ";
+        assert_eq!(sentence.chars().count(), 59);
+        let loop_chunk = sentence.repeat(4);
+        let chunks: Vec<Result<ChatCompletionChunk, SamplingError>> = vec![
+            Ok(reasoning_chunk(&loop_chunk)),
+            Ok(reasoning_chunk(&loop_chunk)),
+            Ok(reasoning_chunk(&loop_chunk)),
+            Ok(final_chunk(FinishReason::Stop)),
+        ];
+        let raw = stream::iter(chunks).boxed();
+        let events = collect(stream_chat_completions_with_local_doom_loop(
+            raw,
+            None,
+            rid(),
+            Duration::from_secs(60),
+            Some(DoomLoopRecoveryPolicy::default()),
+        ))
+        .await;
+
+        let signals = events.iter().find_map(|e| match e {
+            SamplingEvent::DoomLoopSignals { triggers, .. } => Some(triggers),
+            _ => None,
+        });
+        let triggers = signals.expect("expected a DoomLoopSignals event");
+        assert_eq!(triggers.len(), 1);
+        let Some(label) = triggers.first() else {
+            panic!("expected one trigger label");
+        };
+        assert!(
+            label.starts_with("tail_repetition:") && label.ends_with("@thinking"),
+            "unexpected trigger label: {label}"
+        );
+
+        match events.last().unwrap() {
+            SamplingEvent::Failed { error, .. } => {
+                assert_eq!(
+                    error.kind,
+                    crate::events::SamplingErrorKind::DoomLoopDetected
+                );
+            }
+            other => panic!("expected Failed(DoomLoopDetected), got {other:?}"),
+        }
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, SamplingEvent::Completed { .. })),
+            "aborted stream must not complete"
+        );
+        // Terminated early: only the first chunk's reasoning token was emitted
+        // even though three reasoning chunks were supplied.
+        let reasoning_tokens = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    SamplingEvent::ChannelToken {
+                        channel: SamplingChannel::Reasoning,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(reasoning_tokens, 1);
+    }
+
+    /// Control: with a policy armed, varied reasoning streams complete normally.
+    #[tokio::test]
+    async fn local_doom_loop_leaves_varied_reasoning_alone() {
+        let chunks: Vec<Result<ChatCompletionChunk, SamplingError>> = vec![
+            Ok(reasoning_chunk(
+                "First I should read the failing test to see what it expects. \
+                 The assertion compares the rendered label against a fixture.",
+            )),
+            Ok(reasoning_chunk(
+                "So the bug is probably in how the label is formatted upstream. \
+                 Let me look at the formatter and check whether it trims spaces.",
+            )),
+            Ok(reasoning_chunk(
+                "It does not, which explains the mismatch on the second line. \
+                 I will adjust the comparison instead of changing the output.",
+            )),
+            Ok(text_chunk("done")),
+            Ok(final_chunk(FinishReason::Stop)),
+        ];
+        let raw = stream::iter(chunks).boxed();
+        let events = collect(stream_chat_completions_with_local_doom_loop(
+            raw,
+            None,
+            rid(),
+            Duration::from_secs(60),
+            Some(DoomLoopRecoveryPolicy::default()),
+        ))
+        .await;
+
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, SamplingEvent::DoomLoopSignals { .. })),
+            "varied reasoning must not produce doom-loop signals"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, SamplingEvent::Failed { .. })),
+            "varied reasoning must not fail"
+        );
+        match events.last().unwrap() {
+            SamplingEvent::Completed { response, .. } => {
+                assert_eq!(response.assistant_text(), "done");
             }
             other => panic!("expected Completed, got {other:?}"),
         }

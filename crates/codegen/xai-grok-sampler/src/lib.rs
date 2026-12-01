@@ -20,6 +20,7 @@ pub mod doom_loop;
 mod doom_loop_recovery;
 pub mod events;
 pub mod handle;
+pub(crate) mod local_doom_loop;
 pub mod metrics;
 mod prewarm;
 mod request_compression;

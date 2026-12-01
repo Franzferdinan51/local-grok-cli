@@ -2168,8 +2168,13 @@ impl SamplingClient {
         let result = match self.api_backend() {
             ApiBackend::ChatCompletions => {
                 let (raw, meta) = self.conversation_stream(request).await?;
-                let events =
-                    crate::stream::stream_chat_completions(raw, meta, request_id, idle_timeout);
+                let events = crate::stream::stream_chat_completions_with_local_doom_loop(
+                    raw,
+                    meta,
+                    request_id,
+                    idle_timeout,
+                    self.defaults.doom_loop_recovery,
+                );
                 crate::stream::collect_response(events).await
             }
             ApiBackend::Responses => {

@@ -9,7 +9,7 @@ pub mod collect;
 pub mod messages;
 pub mod responses;
 
-pub use chat_completions::stream_chat_completions;
+pub use chat_completions::{stream_chat_completions, stream_chat_completions_with_local_doom_loop};
 pub use collect::collect_response;
 pub use messages::stream_messages;
 pub use responses::stream_responses;
