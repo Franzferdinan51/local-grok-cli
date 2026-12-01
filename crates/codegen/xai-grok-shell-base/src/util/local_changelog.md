@@ -1,3 +1,7 @@
+# Grok Local 0.8.0
+
+- Anti doom-looping for local models: upstream recovery only acted on server-reported repetition triggers, which LM Studio never sends. The chat-completions sampler now detects tail repetition in the reasoning stream itself and aborts with the same doom-loop failure the session recovery already handles — the looping attempt is discarded and resampled within the existing `[doom_loop_recovery]` budget (default on; `enabled`, `max_threshold`, `max_retries`, `window_tokens` apply as before).
+
 # Grok Local 0.7.1
 
 - Fixed the pinned model being second-guessed: with `model_selection = "pinned"`, SystemOne no longer records or displays a model advisory or ranking — no model verdict is emitted at all.

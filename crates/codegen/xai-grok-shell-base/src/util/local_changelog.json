@@ -1,5 +1,10 @@
 [
   {
+    "category": "features",
+    "description": "Anti doom-looping now works locally: the chat-completions path detects a reasoning stream repeating itself, aborts it, and resamples \u2014 no server report needed, so LM Studio models are protected too.",
+    "breaking_change": false
+  },
+  {
     "category": "fixes",
     "description": "With the model pinned, SystemOne no longer records or displays a model advisory or ranking \u2014 no model verdict is emitted at all.",
     "breaking_change": false
