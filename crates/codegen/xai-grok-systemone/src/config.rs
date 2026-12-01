@@ -292,11 +292,15 @@ impl SystemOneConfig {
         }
         if let Some(m) = get("decision_model").and_then(toml::Value::as_str) {
             let m = m.trim();
-            if !m.is_empty() { self.decision_model = m.to_string(); }
+            if !m.is_empty() {
+                self.decision_model = m.to_string();
+            }
         }
         if let Some(m) = get("fast_decision_model").and_then(toml::Value::as_str) {
             let m = m.trim();
-            if !m.is_empty() { self.fast_decision_model = m.to_string(); }
+            if !m.is_empty() {
+                self.fast_decision_model = m.to_string();
+            }
         }
     }
 
@@ -356,11 +360,15 @@ impl SystemOneConfig {
         }
         if let Ok(m) = std::env::var("SYSTEMONE_DECISION_MODEL") {
             let m = m.trim();
-            if !m.is_empty() { self.decision_model = m.to_string(); }
+            if !m.is_empty() {
+                self.decision_model = m.to_string();
+            }
         }
         if let Ok(m) = std::env::var("SYSTEMONE_FAST_DECISION_MODEL") {
             let m = m.trim();
-            if !m.is_empty() { self.fast_decision_model = m.to_string(); }
+            if !m.is_empty() {
+                self.fast_decision_model = m.to_string();
+            }
         }
     }
 }

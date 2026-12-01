@@ -237,8 +237,18 @@ async fn main() {
         "evidence line shows prune=disabled(uncertain)",
     );
     check(
-        line.contains("model_ranking=mock-cheap"),
-        "evidence line shows advisory model_ranking (no switch)",
+        !line.contains("model_ranking"),
+        "P0-1: pinned evidence line emits NO model_ranking",
+    );
+    let auto_line = mock_decision.evidence_line_with(
+        RouterStatus::AlreadyRunning,
+        mock_decision.effort,
+        mock_decision.effort,
+        xai_grok_systemone::ModelSelection::Auto,
+    );
+    check(
+        auto_line.contains("model_ranking=mock-cheap"),
+        "evidence line shows advisory model_ranking under Auto (no switch)",
     );
 
     println!("\nSMOKE OK: decision surfaces wired end-to-end, advisory-only, fail-open.");

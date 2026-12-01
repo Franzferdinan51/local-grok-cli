@@ -108,7 +108,7 @@ pub fn render_status(
                             .unwrap_or_else(|| "-".to_string()),
                     ));
                 }
-                if !route.model_ranking.is_empty() {
+                if route.model_selection == "auto" && !route.model_ranking.is_empty() {
                     lines.push(format!(
                         "  model ranking: {}",
                         route

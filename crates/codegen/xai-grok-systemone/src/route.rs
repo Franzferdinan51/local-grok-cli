@@ -521,13 +521,19 @@ impl RouteDecision {
             let short: String = note.chars().take(80).collect();
             parts.push(format!("prune={short}"));
         }
-        if let Some(model) = &self.model_id {
-            parts.push(format!("model_advisory={model}"));
-        }
-        // Best-value pick from the expected-utility ranking; applied as the
-        // session model only under ModelSelection::Auto.
-        if let Some(top) = self.best_value_model() {
-            parts.push(format!("model_ranking={top}"));
+        // P0-1 (2026-12-01): under Pinned the decision layer must not emit
+        // a model verdict at all -- an advisory naming a different model IS
+        // routing from the user's seat. Model verdicts surface only when
+        // the user opted into ModelSelection::Auto.
+        if model_selection == ModelSelection::Auto {
+            if let Some(model) = &self.model_id {
+                parts.push(format!("model_advisory={model}"));
+            }
+            // Best-value pick from the expected-utility ranking; applied as
+            // the session model only under ModelSelection::Auto.
+            if let Some(top) = self.best_value_model() {
+                parts.push(format!("model_ranking={top}"));
+            }
         }
         // Decider-backed second opinion (historical `jeff1_second_opinion`
         // wire name); advisory, never changes the routed tier.
@@ -574,13 +580,24 @@ pub async fn route_for_task(task: &str, kind: &str, cfg: &SystemOneConfig) -> Ro
 /// ranked_tools + tool_scoring, and the scored-route D1 tier review):
 /// without `scoring`, the shim answers with the legacy route shape and
 /// every downstream consumer of those fields runs on empty inputs.
-pub async fn route_for_task_with_tools(task: &str, kind: &str, cfg: &SystemOneConfig, scoring_tools: &[ScoringTool]) -> RouteDecision {
+pub async fn route_for_task_with_tools(
+    task: &str,
+    kind: &str,
+    cfg: &SystemOneConfig,
+    scoring_tools: &[ScoringTool],
+) -> RouteDecision {
     if !cfg.routing_active() {
         let decision = RouteDecision::fail_open(cfg, Some("routing disabled".to_string()));
         crate::records::record_route_decision(&decision, kind);
         return decision;
     }
-    let body = route_request_body_with_scoring(task, kind, cfg.cost_bias.as_deref(), Some(cfg.decision_model.as_str()), scoring_tools);
+    let body = route_request_body_with_scoring(
+        task,
+        kind,
+        cfg.cost_bias.as_deref(),
+        Some(cfg.decision_model.as_str()),
+        scoring_tools,
+    );
 
     // Localhost-only router client: the grok TLS policy is for remote hosts.
     #[allow(clippy::disallowed_methods)]
@@ -650,13 +667,24 @@ pub struct ScoringTool {
     pub description: String,
 }
 
-pub fn route_request_body(task: &str, kind: &str, cost_bias: Option<&str>, decision_model: Option<&str>) -> serde_json::Value {
+pub fn route_request_body(
+    task: &str,
+    kind: &str,
+    cost_bias: Option<&str>,
+    decision_model: Option<&str>,
+) -> serde_json::Value {
     route_request_body_with_scoring(task, kind, cost_bias, decision_model, &[])
 }
 
 /// Like [`route_request_body`], plus the `scoring` object when the
 /// caller supplies a tool inventory (see [`route_for_task_with_tools`]).
-pub fn route_request_body_with_scoring(task: &str, kind: &str, cost_bias: Option<&str>, decision_model: Option<&str>, scoring_tools: &[ScoringTool]) -> serde_json::Value {
+pub fn route_request_body_with_scoring(
+    task: &str,
+    kind: &str,
+    cost_bias: Option<&str>,
+    decision_model: Option<&str>,
+    scoring_tools: &[ScoringTool],
+) -> serde_json::Value {
     let task_snippet: String = task.chars().take(500).collect();
     let mut body = serde_json::json!({
         "task": task_snippet,
@@ -813,27 +841,25 @@ fn apply_route_payload(decision: &mut RouteDecision, payload: &serde_json::Value
     // The D1 decision model's own route call (`d1_decision` wire key):
     // when the shim reports it, D1 decided the tier and the shim
     // applied it (subject to the deterministic-signals floor).
-    decision.d1_decision = route
-        .and_then(|r| r.get("d1_decision"))
-        .and_then(|o| {
-            let tier = o.get("tier")?.as_str()?;
-            Some(D1Decision {
-                tier: tier.to_string(),
-                confidence: o
-                    .get("confidence")
-                    .and_then(serde_json::Value::as_f64)
-                    .filter(|c| c.is_finite()),
-                model: o
-                    .get("model")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("d1-2b")
-                    .to_string(),
-                applied: o
-                    .get("applied")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false),
-            })
-        });
+    decision.d1_decision = route.and_then(|r| r.get("d1_decision")).and_then(|o| {
+        let tier = o.get("tier")?.as_str()?;
+        Some(D1Decision {
+            tier: tier.to_string(),
+            confidence: o
+                .get("confidence")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|c| c.is_finite()),
+            model: o
+                .get("model")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("d1-2b")
+                .to_string(),
+            applied: o
+                .get("applied")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        })
+    });
     decision.calibrated_probabilities = route
         .and_then(|r| r.get("calibrated_probabilities"))
         .and_then(serde_json::Value::as_object)
@@ -1382,9 +1408,19 @@ mod tests {
         // Calibrated probabilities sorted desc.
         assert_eq!(d.calibrated_probabilities[0].0, "balanced");
         assert!((d.calibrated_probabilities[0].1 - 0.55).abs() < 1e-9);
-        let line = d.evidence_line(RouterStatus::AlreadyRunning);
+        let line = d.evidence_line_with(
+            RouterStatus::AlreadyRunning,
+            d.effort,
+            d.effort,
+            ModelSelection::Auto,
+        );
         assert!(line.contains("model_ranking=some-cheap-model"));
         assert!(!line.contains("uncertain=true"));
+        // P0-1 regression: under Pinned (the evidence_line default) no
+        // model verdict may be emitted at all.
+        let pinned_line = d.evidence_line(RouterStatus::AlreadyRunning);
+        assert!(!pinned_line.contains("model_ranking"), "{pinned_line}");
+        assert!(!pinned_line.contains("model_advisory"), "{pinned_line}");
     }
 
     /// The ranked-models surface drives model selection only when the user
@@ -1449,9 +1485,11 @@ mod tests {
         // Absent on older shims.
         let plain = RouteDecision::fail_open(&SystemOneConfig::default(), None);
         assert!(plain.d1_decision.is_none());
-        assert!(!plain
-            .evidence_line(RouterStatus::AlreadyRunning)
-            .contains("d1="));
+        assert!(
+            !plain
+                .evidence_line(RouterStatus::AlreadyRunning)
+                .contains("d1=")
+        );
     }
 
     /// The decider-backed second opinion is parsed from the historical

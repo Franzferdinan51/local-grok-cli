@@ -941,15 +941,21 @@ pub async fn run_single_turn(
             "warning: --thinking: unknown level; expected off|low|medium|high|xhigh|ultra|auto",
         );
     }
-    let model_selection = if options
+    // P0-1: `--model auto` must never flip a pinned config to Auto for a
+    // run -- the config pin is the user's standing choice and a spelling
+    // on one invocation does not silently override it. Auto model
+    // selection engages only when the config itself selects it.
+    let model_selection = systemone_cfg.model_selection;
+    if options
         .model
         .as_deref()
         .is_some_and(|m| m.eq_ignore_ascii_case("auto"))
+        && model_selection == xai_grok_systemone::ModelSelection::Pinned
     {
-        xai_grok_systemone::ModelSelection::Auto
-    } else {
-        systemone_cfg.model_selection
-    };
+        eprint_line(
+            "systemone: --model auto ignored: model_selection is pinned in config (the set model is used)",
+        );
+    }
     if let Some(ref decision) = systemone_route {
         let thinking_applied = thinking_mode.resolve(decision);
         eprint_line(&decision.evidence_line_with(

@@ -93,17 +93,26 @@ impl LastRoute {
             thinking_applied: thinking_applied.as_str().to_string(),
             thinking_mode: thinking_mode.as_str().to_string(),
             model_selection: model_selection.as_str().to_string(),
-            model_advisory: decision.model_id.clone(),
+            // P0-1: under Pinned, record NO model verdict (see route.rs).
+            model_advisory: if model_selection == ModelSelection::Pinned {
+                None
+            } else {
+                decision.model_id.clone()
+            },
             model_selected,
             second_opinion: decision.second_opinion.clone(),
             d1_decision: decision.d1_decision.clone(),
             confidence: decision.confidence,
             source: decision.source.as_str().to_string(),
-            model_ranking: decision
-                .ranked_models
-                .iter()
-                .map(|m| m.model_id.clone())
-                .collect(),
+            model_ranking: if model_selection == ModelSelection::Pinned {
+                Vec::new()
+            } else {
+                decision
+                    .ranked_models
+                    .iter()
+                    .map(|m| m.model_id.clone())
+                    .collect()
+            },
             uncertain: decision.uncertain == Some(true),
             prune_note: decision.prune_note.clone(),
             route_error: decision.error.clone(),
@@ -208,6 +217,34 @@ mod tests {
         // Round-trip through JSON.
         let back: LastRoute = serde_json::from_str(&serde_json::to_string(&lr).unwrap()).unwrap();
         assert_eq!(back.model_ranking.len(), 2);
+    }
+
+    /// P0-1 regression: a capture under Pinned must strip every model
+    /// verdict even when the shim sent one.
+    #[test]
+    fn capture_pinned_strips_model_verdicts() {
+        let mut d = RouteDecision::fail_open(&SystemOneConfig::default(), None);
+        d.model_id = Some("router-pick".to_string());
+        d.ranked_models = vec![RankedModel {
+            model_id: "ranked-pick".to_string(),
+            tier: None,
+            utility: None,
+            quality: None,
+            cost: None,
+        }];
+        let lr = LastRoute::capture(
+            &d,
+            ThinkingMode::Auto,
+            Effort::Medium,
+            ModelSelection::Pinned,
+            Some("users-set-model".to_string()),
+        );
+        assert_eq!(lr.model_advisory, None);
+        assert!(lr.model_ranking.is_empty());
+        assert_eq!(lr.model_selected.as_deref(), Some("users-set-model"));
+        let text = serde_json::to_string(&lr).unwrap();
+        assert!(!text.contains("router-pick"), "{text}");
+        assert!(!text.contains("ranked-pick"), "{text}");
     }
 
     /// The fail-open reason rides along (sticky `router:down` in the TUI)

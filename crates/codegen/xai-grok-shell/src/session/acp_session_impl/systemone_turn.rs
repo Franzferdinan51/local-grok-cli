@@ -118,11 +118,13 @@ impl super::SessionActor {
                 .lock()
                 .last_tool_descriptors()
                 .into_iter()
-                .map(|(name, description)| xai_grok_systemone::route::ScoringTool {
-                    id: name,
-                    kind: "tool".to_string(),
-                    description,
-                }),
+                .map(
+                    |(name, description)| xai_grok_systemone::route::ScoringTool {
+                        id: name,
+                        kind: "tool".to_string(),
+                        description,
+                    },
+                ),
         );
         let mut decision = xai_grok_systemone::route::route_for_task_with_tools(
             &text,
@@ -167,7 +169,11 @@ impl super::SessionActor {
             decision.max_turns,
             decision.source.as_str(),
             decision.confidence.unwrap_or(0.0),
-            decision.model_id.as_deref().unwrap_or("-"),
+            if model_selection == ModelSelection::Auto {
+                decision.model_id.as_deref().unwrap_or("-")
+            } else {
+                "-"
+            },
             decision.uncertain.unwrap_or(false),
             decision
                 .second_opinion
@@ -297,7 +303,12 @@ impl super::SessionActor {
                 }
             }
         }
-        self.systemone_turn.lock().last_model_advisory = decision.model_id.clone();
+        self.systemone_turn.lock().last_model_advisory = if model_selection == ModelSelection::Auto
+        {
+            decision.model_id.clone()
+        } else {
+            None
+        };
         self.systemone_turn.lock().last_model_selected = model_selected;
 
         // --- Turn budget: the user's explicit max_turns always wins. ---
@@ -327,7 +338,7 @@ impl super::SessionActor {
                 "thinking_mode": thinking_mode.as_str(),
                 "thinking_applied": thinking_applied.as_str(),
                 "model_selection": model_selection.as_str(),
-                "model_advisory": decision.model_id,
+                "model_advisory": if model_selection == ModelSelection::Auto { decision.model_id.clone() } else { None },
                 "model_selected": self.systemone_turn.lock().last_model_selected.clone(),
                 "max_turns": decision.max_turns,
                 "agentflow_max_turns": agentflow_outcome.max_turns_cap,
