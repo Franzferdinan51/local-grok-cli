@@ -1,5 +1,15 @@
 [
   {
+    "category": "fixes",
+    "description": "With the model pinned, SystemOne no longer records or displays a model advisory or ranking \u2014 no model verdict is emitted at all.",
+    "breaking_change": false
+  },
+  {
+    "category": "fixes",
+    "description": "Subagents and workflow agents now always inherit the pinned model \u2014 under a pin the subagent tool offers no model choice and explicit picks are rejected.",
+    "breaking_change": false
+  },
+  {
     "category": "features",
     "description": "Startup, `--version`, and `/session-info` show **Grok Local** and **Grok Build** versions together.",
     "breaking_change": false

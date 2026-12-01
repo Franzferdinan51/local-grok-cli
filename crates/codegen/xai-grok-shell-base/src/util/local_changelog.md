@@ -1,3 +1,14 @@
+# Grok Local 0.7.1
+
+- Fixed the pinned model being second-guessed: with `model_selection = "pinned"`, SystemOne no longer records or displays a model advisory or ranking — no model verdict is emitted at all.
+- Fixed subagent model selection under a pin: subagents and workflow agents always inherit the pinned session model; the subagent tool no longer offers a model choice, and explicit model picks are rejected.
+
+# Grok Local 0.7.0
+
+- SystemOne decision layer release: D1 effort allocation with in-loop `/decide` tiebreaks, `model_selection` pinning, and routed thinking (set `thinking = "auto"` to let routed effort apply). Offline-first: no xAI login, telemetry, or remote fetch.
+- Startup, `--version`, and `/session-info` show Grok Local and Grok Build versions together.
+- `grok-local update` installs our GitHub releases; `grok-local update --upstream` overlay-merges xai-org/grok-build without replacing LM Studio, SearxNG, or `~/.grok-local`.
+
 # Grok Local 0.4.10
 
 - Synced with grok-build 1.0.38 (agent profiles on resume, daemon workflows and memory tools, session directory across machines, plus upstream fixes). LM Studio inference, SearxNG search, `~/.grok-local` isolation, and the `grok-local` binary name are unchanged.
