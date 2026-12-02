@@ -259,6 +259,7 @@ pub async fn set_default_model(value: String) -> Result<()> {
     super::campaigns::persist_models_default(
         if value.is_empty() { None } else { Some(value) },
         None,
+        "set_default_model",
     )
     .await
 }

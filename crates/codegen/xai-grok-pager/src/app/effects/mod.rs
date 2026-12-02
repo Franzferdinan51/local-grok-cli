@@ -2249,6 +2249,7 @@ pub(crate) fn execute(
                     let result = xai_grok_shell::util::config::persist_models_default(
                             Some(model_id_str),
                             reasoning_effort,
+                            "persist_preferred_model_effect",
                         )
                         .await
                         .map_err(|e| e.to_string());

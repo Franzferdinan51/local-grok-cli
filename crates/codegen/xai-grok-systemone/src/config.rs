@@ -172,20 +172,21 @@ impl SystemOneConfig {
     /// config file (read-modify-write; other keys preserved). Fail-open:
     /// returns `false` on any IO/parse error, `true` on success.
     pub fn save_thinking(mode: ThinkingMode) -> bool {
-        Self::save_systemone_key("thinking", mode.as_str())
+        Self::save_systemone_key("thinking", mode.as_str(), "save_thinking")
     }
 
     /// Persist a model-selection setting to `[systemone] model_selection`.
     /// Fail-open: returns `false` on any IO/parse error, `true` on success.
     pub fn save_model_selection(sel: ModelSelection) -> bool {
-        Self::save_systemone_key("model_selection", sel.as_str())
+        Self::save_systemone_key("model_selection", sel.as_str(), "save_model_selection")
     }
 
-    fn save_systemone_key(key: &str, value: &str) -> bool {
-        Self::save_systemone_key_at(
+    fn save_systemone_key(key: &str, value: &str, source: &str) -> bool {
+        Self::save_systemone_key_at_with_source(
             &xai_dirs::grok_home(),
             key,
             toml::Value::String(value.to_string()),
+            source,
         )
     }
 
@@ -193,6 +194,21 @@ impl SystemOneConfig {
     /// preserved) against an explicit grok home. Used by tests and the
     /// onboarding wizard. Fail-open: `false` on any IO/parse error.
     pub fn save_systemone_key_at(home: &Path, key: &str, value: toml::Value) -> bool {
+        Self::save_systemone_key_at_with_source(home, key, value, "save_systemone_key_at")
+    }
+
+    /// Like [`SystemOneConfig::save_systemone_key_at`], but records
+    /// `source` (the trigger: which command/flow asked for the write) in
+    /// the config-changes audit log. Pin/default changes must never be
+    /// silent again (P0-2): every change of a `[systemone]` key through
+    /// this writer lands in `<home>/config-changes.log` with its old
+    /// value, new value, and trigger.
+    pub fn save_systemone_key_at_with_source(
+        home: &Path,
+        key: &str,
+        value: toml::Value,
+        source: &str,
+    ) -> bool {
         let path = home.join("config.toml");
         if let Some(parent) = path.parent()
             && std::fs::create_dir_all(parent).is_err()
@@ -206,8 +222,9 @@ impl SystemOneConfig {
         let section = table
             .entry("systemone".to_string())
             .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let old_value = section.get(key).cloned();
         if let Some(map) = section.as_table_mut() {
-            map.insert(key.to_string(), value);
+            map.insert(key.to_string(), value.clone());
         } else {
             return false;
         }
@@ -218,7 +235,17 @@ impl SystemOneConfig {
         if std::fs::write(&tmp, text).is_err() {
             return false;
         }
-        std::fs::rename(&tmp, &path).is_ok()
+        let ok = std::fs::rename(&tmp, &path).is_ok();
+        if ok && old_value.as_ref() != Some(&value) {
+            append_config_audit(
+                home,
+                &format!("systemone.{key}"),
+                old_value.as_ref(),
+                &value,
+                source,
+            );
+        }
+        ok
     }
 
     /// Persist a `[systemone]` boolean key (same fail-open contract as
@@ -519,6 +546,46 @@ mod tests {
     }
 
     #[test]
+    fn save_key_at_writes_audit_log_with_old_new_and_source() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        scrub_speed_env();
+        // First write: no old value. Second write: old value recorded.
+        assert!(SystemOneConfig::save_systemone_key_at_with_source(
+            dir.path(),
+            "model_selection",
+            toml::Value::String("auto".to_string()),
+            "test_trigger",
+        ));
+        assert!(SystemOneConfig::save_systemone_key_at_with_source(
+            dir.path(),
+            "model_selection",
+            toml::Value::String("pinned".to_string()),
+            "test_trigger",
+        ));
+        // A no-change write must NOT add an audit line.
+        assert!(SystemOneConfig::save_systemone_key_at_with_source(
+            dir.path(),
+            "model_selection",
+            toml::Value::String("pinned".to_string()),
+            "test_trigger",
+        ));
+        let log = std::fs::read_to_string(dir.path().join("config-changes.log"))
+            .expect("audit log must exist after a pin change");
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 2, "one line per actual change: {log}");
+        assert!(
+            lines[0].contains("\"key\":\"systemone.model_selection\""),
+            "{log}"
+        );
+        assert!(lines[0].contains("\"old\":null"), "{log}");
+        assert!(lines[0].contains("\"source\":\"test_trigger\""), "{log}");
+        assert!(lines[1].contains("\"old\":\"'auto'\""), "{log}");
+        assert!(lines[1].contains("\"new\":\"'pinned'\""), "{log}");
+        scrub_speed_env();
+    }
+
+    #[test]
     fn toml_section_applies() {
         let _guard = ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -614,5 +681,57 @@ mod tests {
         unsafe { std::env::remove_var(ENV_KILL_SWITCH) };
         let cfg = SystemOneConfig::load_from(dir.path());
         assert!(cfg.routing_active());
+    }
+}
+
+/// Sanitize a value for the single-line audit log: backslashes become
+/// `/` and quotes become `'` so the line stays one parseable JSON-ish
+/// object. Audit values are model ids / effort levels / flags, so this
+/// lossy rendering loses nothing that matters.
+fn audit_sanitize(value: &toml::Value) -> String {
+    value
+        .to_string()
+        .replace('\\', "/")
+        .replace('"', "'")
+        .replace('\n', " ")
+}
+
+/// Append one line to `<home>/config-changes.log` recording a config
+/// persistence (unix time, key, old value, new value, trigger source),
+/// and mirror it to tracing. Best-effort: an audit failure never blocks
+/// or fails the config write it describes.
+pub fn append_config_audit(
+    home: &Path,
+    key: &str,
+    old: Option<&toml::Value>,
+    new: &toml::Value,
+    source: &str,
+) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let old_s = old.map(audit_sanitize);
+    let line = format!(
+        "{{\"ts\":{ts},\"key\":\"{key}\",\"old\":{},\"new\":\"{}\",\"source\":\"{source}\"}}\n",
+        old_s
+            .as_ref()
+            .map(|s| format!("\"{s}\""))
+            .unwrap_or_else(|| "null".to_string()),
+        audit_sanitize(new),
+    );
+    tracing::info!(
+        key,
+        source,
+        "config change persisted (see config-changes.log)"
+    );
+    use std::io::Write as _;
+    let path = home.join("config-changes.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = f.write_all(line.as_bytes());
     }
 }

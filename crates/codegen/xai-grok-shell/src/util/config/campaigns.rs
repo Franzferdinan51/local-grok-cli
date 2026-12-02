@@ -188,6 +188,7 @@ pub(super) async fn persist_user_choice(
 pub async fn persist_models_default(
     value: Option<String>,
     reasoning_effort: Option<xai_grok_sampling_types::ReasoningEffort>,
+    source: &str,
 ) -> anyhow::Result<()> {
     let s = value.unwrap_or_default();
     if s.len() > super::settings_writes::MAX_DEFAULT_MODEL_LEN {
@@ -197,13 +198,101 @@ pub async fn persist_models_default(
             super::settings_writes::MAX_DEFAULT_MODEL_LEN
         );
     }
-    persist_user_choice(MODELS_DEFAULT_PATH, move |cfg| {
-        cfg.models.default = if s.is_empty() { None } else { Some(s) };
+    // Snapshot the on-disk values first so the audit log can name the
+    // change (P0-2: a persisted default must never be silent again).
+    let home = crate::util::grok_home::grok_home();
+    let old = read_models_default_on_disk(&home);
+    let new_default = if s.is_empty() { None } else { Some(s.clone()) };
+    let result = persist_user_choice(MODELS_DEFAULT_PATH, move |cfg| {
+        cfg.models.default = new_default;
         if let Some(effort) = reasoning_effort {
             cfg.models.default_reasoning_effort = Some(effort);
         }
     })
-    .await
+    .await;
+    if result.is_ok() {
+        let new_model = if s.is_empty() { None } else { Some(s.as_str()) };
+        if old.0.as_deref() != new_model {
+            append_models_default_audit(
+                &home,
+                "models.default",
+                old.0.as_deref(),
+                new_model,
+                source,
+            );
+        }
+        if let Some(effort) = reasoning_effort {
+            let new_effort = effort.to_string();
+            if old.1.as_deref() != Some(new_effort.as_str()) {
+                append_models_default_audit(
+                    &home,
+                    "models.default_reasoning_effort",
+                    old.1.as_deref(),
+                    Some(&new_effort),
+                    source,
+                );
+            }
+        }
+    }
+    result
+}
+
+/// Best-effort read of the on-disk `[models] default` /
+/// `default_reasoning_effort` pair from `<home>/config.toml`.
+fn read_models_default_on_disk(home: &std::path::Path) -> (Option<String>, Option<String>) {
+    let Ok(text) = std::fs::read_to_string(home.join("config.toml")) else {
+        return (None, None);
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return (None, None);
+    };
+    let models = table.get("models");
+    let get = |k: &str| {
+        models
+            .and_then(|m| m.get(k))
+            .and_then(toml::Value::as_str)
+            .map(str::to_string)
+    };
+    (get("default"), get("default_reasoning_effort"))
+}
+
+/// Append one audit line to `<home>/config-changes.log`, in the same
+/// format as the SystemOne writer (xai-grok-systemone's
+/// `append_config_audit`). Best-effort; never fails the write.
+fn append_models_default_audit(
+    home: &std::path::Path,
+    key: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+    source: &str,
+) {
+    let esc = |v: &str| v.replace('\\', "/").replace('"', "'").replace('\n', " ");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let fmt_v = |v: Option<&str>| match v {
+        Some(s) => format!("\"{}\"", esc(s)),
+        None => "null".to_string(),
+    };
+    let line = format!(
+        "{{\"ts\":{ts},\"key\":\"{key}\",\"old\":{},\"new\":{},\"source\":\"{source}\"}}\n",
+        fmt_v(old),
+        fmt_v(new),
+    );
+    tracing::info!(
+        key,
+        source,
+        "config change persisted (see config-changes.log)"
+    );
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(home.join("config-changes.log"))
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 #[cfg(test)]
@@ -258,6 +347,31 @@ mod tests {
             campaign_driven_models_default_from(&pinned, &sources(HashSet::new())).is_none(),
             "a requirements-pinned default must not report campaign-driven"
         );
+    }
+
+    #[test]
+    fn models_default_audit_line_records_old_new_and_source() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[models]\ndefault = \"old-model\"\ndefault_reasoning_effort = \"low\"\n",
+        )
+        .unwrap();
+        let (old_model, old_effort) = read_models_default_on_disk(dir.path());
+        assert_eq!(old_model.as_deref(), Some("old-model"));
+        assert_eq!(old_effort.as_deref(), Some("low"));
+        append_models_default_audit(
+            dir.path(),
+            "models.default",
+            old_model.as_deref(),
+            Some("new-model"),
+            "test_trigger",
+        );
+        let log = std::fs::read_to_string(dir.path().join("config-changes.log")).unwrap();
+        assert!(log.contains("\"key\":\"models.default\""), "{log}");
+        assert!(log.contains("\"old\":\"old-model\""), "{log}");
+        assert!(log.contains("\"new\":\"new-model\""), "{log}");
+        assert!(log.contains("\"source\":\"test_trigger\""), "{log}");
     }
 
     /// Contract: `persist_user_choice(["models","default"], ..)` dismisses only campaigns that touch that path, never a sibling-field campaign.
