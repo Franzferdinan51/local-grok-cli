@@ -2064,10 +2064,7 @@ pub(in crate::app::dispatch) fn set_decision_model(
 /// Outer dispatcher for `Action::SetDecisionEnabled`.
 /// Config-only setting (no in-memory mirror): the persisted `[systemone]
 /// enabled` flag is the state, read fresh by every decision call site.
-pub(in crate::app::dispatch) fn set_decision_enabled(
-    app: &mut AppView,
-    new: bool,
-) -> Vec<Effect> {
+pub(in crate::app::dispatch) fn set_decision_enabled(app: &mut AppView, new: bool) -> Vec<Effect> {
     let prev = xai_grok_systemone::SystemOneConfig::load().enabled;
     if prev == new {
         return vec![];
@@ -2088,6 +2085,35 @@ pub(in crate::app::dispatch) fn set_decision_enabled(
         key: "decision_enabled",
         value: crate::settings::SettingValue::Bool(new),
         rollback_value: crate::settings::SettingValue::Bool(prev),
+    }]
+}
+
+/// Outer dispatcher for `Action::SetWebSearchProvider`.
+/// Config-only setting (no in-memory mirror): the persisted
+/// `[toolset.web_search] provider` is the state, read by every new
+/// session's web_search backend resolver.
+pub(in crate::app::dispatch) fn set_web_search_provider(
+    app: &mut AppView,
+    value: String,
+) -> Vec<Effect> {
+    let canonical = crate::settings::canonical_web_search_provider(Some(&value));
+    let prev_raw = xai_grok_shell::util::config::load_web_search_provider();
+    let prev = crate::settings::canonical_web_search_provider(Some(&prev_raw));
+    if prev == canonical {
+        return vec![];
+    }
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key = "web_search_provider",
+        value = canonical,
+        "setting changed",
+    );
+    app.show_toast(&format!("\u{2713} Web search provider: {canonical}"));
+    vec![Effect::PersistSetting {
+        key: "web_search_provider",
+        value: crate::settings::SettingValue::Enum(canonical),
+        rollback_value: crate::settings::SettingValue::Enum(prev),
     }]
 }
 

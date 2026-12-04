@@ -666,6 +666,9 @@ pub(in crate::app::dispatch) fn action_for_reset(
         ("follow_up_behavior", SettingValue::Enum(s)) => {
             crate::appearance::FollowUpBehavior::from_canonical(s).map(Action::SetFollowUpBehavior)
         }
+        ("web_search_provider", SettingValue::Enum(s)) => {
+            Some(Action::SetWebSearchProvider((*s).to_string()))
+        }
         ("simple_mode", SettingValue::Bool(b)) => Some(Action::SetSimpleMode(*b)),
         ("contextual_hints.undo", SettingValue::Bool(b)) => Some(Action::SetContextualHintUndo(*b)),
         ("contextual_hints.plan_mode", SettingValue::Bool(b)) => {
@@ -758,6 +761,21 @@ pub(in crate::app::dispatch) fn action_for_reset(
                 None
             }
         }
+        ("decision_enabled", SettingValue::Bool(b)) => Some(Action::SetDecisionEnabled(*b)),
+        // decision_model: an empty string becomes ClearDecisionModel; non-empty is a skew guard
+        ("decision_model", SettingValue::String(s)) => {
+            if s.is_empty() {
+                Some(Action::ClearDecisionModel)
+            } else {
+                tracing::error!(
+                    target: "settings",
+                    value = %s,
+                    "action_for_reset(decision_model) received non-empty default — \
+                     registry/dispatch skew (default should be empty string)",
+                );
+                None
+            }
+        }
         // max_thoughts_width: direct round-trip.
         ("max_thoughts_width", SettingValue::Int(i)) => Some(Action::SetMaxThoughtsWidth(*i)),
         // coding_data_sharing: "opt-in" / "opt-out" map to bool; both arms are needed (registry default is "opt-out")
@@ -823,6 +841,9 @@ pub(in crate::app::dispatch) fn action_for_reset(
             }
         }
         ("decision_enabled", SettingValue::Bool(b)) => Some(Action::SetDecisionEnabled(*b)),
+        ("web_search_provider", SettingValue::Enum(s)) => {
+            Some(Action::SetWebSearchProvider((*s).to_string()))
+        }
 
         _ => None,
     }
@@ -1123,6 +1144,8 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("decision_model", SettingValue::String(_)) => {}
         // decision_enabled: same as decision_model — disk is the only state.
         ("decision_enabled", SettingValue::Bool(_)) => {}
+        // web_search_provider: disk-only state, same as decision_enabled.
+        ("web_search_provider", SettingValue::Enum(_)) => {}
 
         _ => {
             tracing::error!(

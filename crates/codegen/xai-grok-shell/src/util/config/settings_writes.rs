@@ -370,9 +370,7 @@ pub async fn set_decision_model(value: String) -> Result<()> {
         xai_grok_systemone::route::DEFAULT_DECISION_MODEL.to_string()
     } else {
         if !value.to_ascii_lowercase().starts_with("d1") {
-            anyhow::bail!(
-                "decision_model must be a d1-family model (got {value})"
-            );
+            anyhow::bail!("decision_model must be a d1-family model (got {value})");
         }
         value
     };
@@ -387,6 +385,55 @@ pub async fn set_decision_model(value: String) -> Result<()> {
 /// write). Off disables every D1 decide/route call — the harness runs
 /// without the decision layer — and the pre-tool reviewer reads the same
 /// flag from the same file.
+/// Read the configured web_search provider from
+/// `[toolset.web_search] provider` (default "searxng"). Sync disk read:
+/// the settings registry getter calls this on modal open.
+pub fn load_web_search_provider() -> String {
+    let Ok(effective) = crate::config::load_effective_config() else {
+        return "searxng".to_string();
+    };
+    effective
+        .get("toolset")
+        .and_then(|t| t.get("web_search"))
+        .and_then(|w| w.get("provider"))
+        .and_then(|v| v.as_str())
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "searxng".to_string())
+}
+
+/// Persist `[toolset.web_search] provider` in config.toml
+/// (read-modify-write, other keys preserved, temp file + rename).
+pub async fn set_web_search_provider(value: String) -> Result<()> {
+    let home = xai_dirs::grok_home();
+    let path = home.join("config.toml");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut table: toml::Table = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_default();
+    let toolset = table
+        .entry("toolset".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let Some(toolset_map) = toolset.as_table_mut() else {
+        anyhow::bail!("config [toolset] is not a table");
+    };
+    let web_search = toolset_map
+        .entry("web_search".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let Some(ws_map) = web_search.as_table_mut() else {
+        anyhow::bail!("config [toolset.web_search] is not a table");
+    };
+    ws_map.insert("provider".to_string(), toml::Value::String(value));
+    let text = table.to_string();
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
 pub async fn set_decision_enabled(enabled: bool) -> Result<()> {
     if !xai_grok_systemone::SystemOneConfig::save_enabled(enabled) {
         anyhow::bail!("decision_enabled persist failed");

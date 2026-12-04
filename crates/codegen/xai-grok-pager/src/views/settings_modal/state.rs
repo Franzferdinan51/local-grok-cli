@@ -972,6 +972,7 @@ pub(super) fn action_for_enum(key: SettingKey, choice: &'static str) -> Option<A
 /// Commit actions persist to disk and fire a toast.
 pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> Option<Action> {
     match key {
+        "web_search_provider" => Some(Action::SetWebSearchProvider(choice.to_string())),
         "theme" => Some(Action::SetTheme(choice.to_string())),
         "auto_dark_theme" => Some(Action::SetAutoDarkTheme(choice.to_string())),
         "auto_light_theme" => Some(Action::SetAutoLightTheme(choice.to_string())),

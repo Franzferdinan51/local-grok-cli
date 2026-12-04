@@ -1807,6 +1807,9 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         "screen_mode" => {
             let _ = dispatch(Action::SetScreenMode("minimal".to_string()), app);
         }
+        "web_search_provider" => {
+            let _ = dispatch(Action::SetWebSearchProvider("tavily".to_string()), app);
+        }
         "voice_keybind_enabled" => {
             let _ = dispatch(Action::SetVoiceKeybindEnabled(false), app);
         }
@@ -1826,6 +1829,21 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
                 let info = acp::ModelInfo::new(id.clone(), "Test Fork Move".to_string());
                 agent.session.models.available.insert(id.clone(), info);
                 let _ = dispatch(Action::SetForkSecondaryModel(id), app);
+            }
+        }
+        "decision_enabled" => {
+            let _ = dispatch(Action::SetDecisionEnabled(false), app);
+        }
+        "decision_model" => {
+            use agent_client_protocol as acp;
+            use std::sync::Arc;
+            if let ActiveView::Agent(aid) = app.active_view
+                && let Some(agent) = app.agents.get_mut(&aid)
+            {
+                let id = acp::ModelId::new(Arc::from("test-decision-move"));
+                let info = acp::ModelInfo::new(id.clone(), "Test Decision Move".to_string());
+                agent.session.models.available.insert(id.clone(), info);
+                let _ = dispatch(Action::SetDecisionModel(id), app);
             }
         }
         "default_selected_permission" => {

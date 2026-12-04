@@ -1,4 +1,5 @@
 pub mod client;
+pub mod providers;
 pub mod searxng;
 mod tool;
 mod types;

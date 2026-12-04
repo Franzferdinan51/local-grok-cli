@@ -543,7 +543,7 @@ pub(crate) async fn spawn_session_actor(
     let web_search_config = if disable_web_search {
         xai_grok_tools::implementations::WebSearchConfig::Disabled
     } else {
-        xai_grok_tools::implementations::WebSearchConfig::local_searxng(
+        crate::util::config::resolve_web_search_config_from_disk(
             web_search_domains
                 .as_ref()
                 .and_then(|o| o.allowed_domains.clone()),

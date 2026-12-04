@@ -1,3 +1,8 @@
+# Grok Local 0.9.0
+
+- Web search provider settings: the web_search tool can now use SearXNG at a configured address, Tavily, or Brave. Set them in Settings -> Agent -> "Web search provider", or in config.toml under `[toolset.web_search]` (`provider`, `searxng_url`, `tavily_api_key`, `brave_api_key`). The `SEARXNG_URL` env var still wins over the config address. Before this, the SearXNG address was compiled in as `http://127.0.0.1:8888` with no config or settings surface, so a SearXNG server on another machine could not be used at all.
+- Also fixed: the settings test harnesses gained the missing arms for the `decision_enabled` / `decision_model` settings, so the settings suites are green again.
+
 # Grok Local 0.8.0
 
 - Anti doom-looping for local models: upstream recovery only acted on server-reported repetition triggers, which LM Studio never sends. The chat-completions sampler now detects tail repetition in the reasoning stream itself and aborts with the same doom-loop failure the session recovery already handles — the looping attempt is discarded and resampled within the existing `[doom_loop_recovery]` budget (default on; `enabled`, `max_threshold`, `max_retries`, `window_tokens` apply as before).

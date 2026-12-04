@@ -254,6 +254,24 @@ const HUNK_TRACKER_MODE_CHOICES: &[EnumChoice] = &[
     },
 ];
 
+const WEB_SEARCH_PROVIDER_CHOICES: &[EnumChoice] = &[
+    EnumChoice {
+        canonical: "searxng",
+        display: "SearXNG",
+        description: "Your own SearXNG instance (default). Address: [toolset.web_search] searxng_url in config.toml, or the SEARXNG_URL env var.",
+    },
+    EnumChoice {
+        canonical: "tavily",
+        display: "Tavily",
+        description: "Hosted Tavily search. Needs [toolset.web_search] tavily_api_key in config.toml.",
+    },
+    EnumChoice {
+        canonical: "brave",
+        display: "Brave",
+        description: "Hosted Brave search. Needs [toolset.web_search] brave_api_key in config.toml.",
+    },
+];
+
 const SCREEN_MODE_CHOICES: &[EnumChoice] = &[
     EnumChoice {
         canonical: "fullscreen",
@@ -1619,12 +1637,36 @@ pub fn default_settings() -> Vec<SettingMeta> {
             hidden_in_minimal: false,
         },
         SettingMeta {
+            key: "web_search_provider",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shell,
+            label: "Web search provider",
+            description: "Backend for the web_search tool: SearXNG (your own instance), Tavily, or Brave. Writes [toolset.web_search] provider in config.toml. The SearXNG address (searxng_url) and the API keys (tavily_api_key, brave_api_key) live in that same config section. Applies to new sessions.",
+            keywords: &[
+                "web", "search", "searxng", "tavily", "brave", "provider", "internet",
+            ],
+            kind: SettingKind::Enum {
+                default: "searxng",
+                choices: WEB_SEARCH_PROVIDER_CHOICES,
+                supports_preview: false,
+            },
+            restart_required: false,
+            hidden_in_minimal: false,
+        },
+        SettingMeta {
             key: "decision_enabled",
             category: SettingCategory::Models,
             owner: SettingOwner::Shell,
             label: "Decision layer (D1)",
             description: "Master switch for the SystemOne D1 decision layer — the pre-tool reviewer and the harness's decide and plan-ranking calls. Off means those run without D1 decisions. Writes `[systemone] enabled`.",
-            keywords: &["decision", "d1", "systemone", "enable", "disable", "kill switch"],
+            keywords: &[
+                "decision",
+                "d1",
+                "systemone",
+                "enable",
+                "disable",
+                "kill switch",
+            ],
             kind: SettingKind::Bool { default: true },
             restart_required: false,
             hidden_in_minimal: false,
@@ -1635,14 +1677,7 @@ pub fn default_settings() -> Vec<SettingMeta> {
             owner: SettingOwner::Shell,
             label: "Decision model (D1)",
             description: "SystemOne decision model: the D1 head that makes the harness's decisions — decide answers, plan ranking, and tool-use verdicts. It does not pick the chat model. Only d1-family models are honored. Pick `(no override)` to clear.",
-            keywords: &[
-                "decision",
-                "d1",
-                "systemone",
-                "model",
-                "route",
-                "models",
-            ],
+            keywords: &["decision", "d1", "systemone", "model", "route", "models"],
             kind: SettingKind::DynamicEnum {
                 default: "",
                 source: DynamicEnumSource::ActiveModelCatalog,

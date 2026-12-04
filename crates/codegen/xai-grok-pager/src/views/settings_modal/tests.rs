@@ -441,6 +441,18 @@ fn every_dynamic_enum_setting_has_action_for_string_arm() {
                      SetForkSecondaryModel(_), got {nonempty_action:?}",
                 );
             }
+            "decision_model" => {
+                assert!(
+                    matches!(empty_action, Some(Action::ClearDecisionModel)),
+                    "decision_model empty canonical must produce \
+                     ClearDecisionModel, got {empty_action:?}",
+                );
+                assert!(
+                    matches!(nonempty_action, Some(Action::SetDecisionModel(_))),
+                    "decision_model non-empty canonical must produce \
+                     SetDecisionModel(_), got {nonempty_action:?}",
+                );
+            }
             other => panic!(
                 "Unknown DynamicEnum key `{other}` — add a discriminating arm in \
                  every_dynamic_enum_setting_has_action_for_string_arm so future \
@@ -719,6 +731,8 @@ fn rows_contain_categories_and_settings_through_pr_14() {
             "toolset.ask_user_question.timeout_enabled",
             // PAGER-owned plan_mode (Agent category).
             "plan_mode",
+            // SHELL-owned web_search_provider (Agent category).
+            "web_search_provider",
             // SHELL-owned coding_data_sharing (Privacy category).
             "coding_data_sharing",
             // SHELL-owned default_model (Models category).
@@ -727,6 +741,9 @@ fn rows_contain_categories_and_settings_through_pr_14() {
             "subagent_model_inheritance",
             // Models category. `default_reasoning_effort`, `web_search_model`, and `session_summary_model` are not exposed in the modal.
             "fork_secondary_model",
+            // SHELL-owned decision_enabled / decision_model (Models category).
+            "decision_enabled",
+            "decision_model",
             // `auto_compact_threshold_percent` (Session category) is not exposed in the modal
             // Advanced category.
             "show_tips",

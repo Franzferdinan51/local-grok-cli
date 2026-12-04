@@ -1424,6 +1424,14 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        "web_search_provider" => {
+            let SettingValue::Enum(s) = value else {
+                return Err(kind_mismatch("web_search_provider", "Enum", &value));
+            };
+            xai_grok_shell::util::config::set_web_search_provider(s.to_string())
+                .await
+                .map_err(|e| e.to_string())
+        }
         other => Err(format!("unknown setting key for persist: `{other}`")),
     }
 }

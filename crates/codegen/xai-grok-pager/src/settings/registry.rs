@@ -435,6 +435,14 @@ pub fn canonical_hunk_tracker_mode(value: Option<&str>) -> &'static str {
 }
 
 /// `minimal` stays; everything else (including unset and the legacy `default`) becomes `fullscreen`.
+pub fn canonical_web_search_provider(value: Option<&str>) -> &'static str {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("tavily") => "tavily",
+        Some("brave") => "brave",
+        _ => "searxng",
+    }
+}
+
 pub fn canonical_screen_mode(value: Option<&str>) -> &'static str {
     let raw = value.unwrap_or_default().trim();
     if raw.eq_ignore_ascii_case("minimal") {
@@ -797,6 +805,9 @@ pub fn current_value_for(
         "decision_enabled" => Some(SettingValue::Bool(
             xai_grok_systemone::SystemOneConfig::load().enabled,
         )),
+        "web_search_provider" => Some(SettingValue::Enum(canonical_web_search_provider(Some(
+            &xai_grok_shell::util::config::load_web_search_provider(),
+        )))),
 
         _ => None,
     }
@@ -1291,6 +1302,13 @@ mod tests {
                         xai_grok_systemone::SystemOneConfig::default().enabled,
                         *default,
                         "decision_enabled default drifts from SystemOneConfig::default().enabled",
+                    );
+                }
+                ("web_search_provider", SettingKind::Enum { default, .. }) => {
+                    assert_eq!(
+                        *default, "searxng",
+                        "web_search_provider registry default must be searxng — \
+                         the shell backend resolver falls back to SearXNG when unset",
                     );
                 }
                 // fork_secondary_model: the empty-string default means "no opinion"

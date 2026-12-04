@@ -37,11 +37,64 @@ impl WebSearchConfig {
         allowed_domains: Option<Vec<String>>,
         excluded_domains: Option<Vec<String>>,
     ) -> Self {
+        Self::local_searxng_with_url(
+            &super::default_searxng_url(),
+            allowed_domains,
+            excluded_domains,
+        )
+    }
+
+    /// SearXNG backend at an explicit origin (from
+    /// `[toolset.web_search] searxng_url` or the `SEARXNG_URL` env).
+    pub fn local_searxng_with_url(
+        url: &str,
+        allowed_domains: Option<Vec<String>>,
+        excluded_domains: Option<Vec<String>>,
+    ) -> Self {
         Self::Enabled {
             api_key: String::new(),
-            base_url: super::default_searxng_url(),
+            base_url: super::searxng::normalize_searxng_base(url),
             model: "searxng".to_string(),
             extra_headers: IndexMap::new(),
+            alpha_test_key: None,
+            allowed_domains,
+            excluded_domains,
+        }
+    }
+
+    /// Hosted Tavily backend. The key rides the client's default
+    /// `Authorization: Bearer` header, which Tavily accepts.
+    pub fn tavily(
+        api_key: String,
+        allowed_domains: Option<Vec<String>>,
+        excluded_domains: Option<Vec<String>>,
+    ) -> Self {
+        Self::Enabled {
+            api_key,
+            base_url: super::providers::TAVILY_BASE_URL.to_string(),
+            model: "tavily".to_string(),
+            extra_headers: IndexMap::new(),
+            alpha_test_key: None,
+            allowed_domains,
+            excluded_domains,
+        }
+    }
+
+    /// Hosted Brave backend. Brave authenticates with an
+    /// `X-Subscription-Token` header (not Bearer), so the key goes in
+    /// `extra_headers` and `api_key` stays empty.
+    pub fn brave(
+        api_key: String,
+        allowed_domains: Option<Vec<String>>,
+        excluded_domains: Option<Vec<String>>,
+    ) -> Self {
+        let mut extra_headers = IndexMap::new();
+        extra_headers.insert("X-Subscription-Token".to_string(), api_key);
+        Self::Enabled {
+            api_key: String::new(),
+            base_url: super::providers::BRAVE_BASE_URL.to_string(),
+            model: "brave".to_string(),
+            extra_headers,
             alpha_test_key: None,
             allowed_domains,
             excluded_domains,

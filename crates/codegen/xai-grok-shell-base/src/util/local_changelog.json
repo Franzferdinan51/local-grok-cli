@@ -1,6 +1,11 @@
 [
   {
     "category": "features",
+    "description": "Web search providers are now configurable: pick SearXNG (your own instance, with a configurable address), Tavily, or Brave in Settings or via [toolset.web_search] in config.toml (provider, searxng_url, tavily_api_key, brave_api_key). Previously the SearXNG address was a compiled-in localhost default changeable only by env var.",
+    "breaking_change": false
+  },
+  {
+    "category": "features",
     "description": "Anti doom-looping now works locally: the chat-completions path detects a reasoning stream repeating itself, aborts it, and resamples \u2014 no server report needed, so LM Studio models are protected too.",
     "breaking_change": false
   },

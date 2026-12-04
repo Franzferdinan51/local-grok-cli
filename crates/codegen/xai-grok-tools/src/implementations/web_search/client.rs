@@ -195,6 +195,11 @@ impl WebSearchClient {
         query: &str,
         allowed_domains: Option<Vec<String>>,
     ) -> Result<(String, Vec<String>), xai_tool_runtime::ToolError> {
+        if self.model == "tavily" || self.model == "brave" {
+            let (content, pairs) = self.search_hosted(query, allowed_domains).await?;
+            let citations = pairs.into_iter().map(|(_t, url)| url).collect();
+            return Ok((content, citations));
+        }
         if super::is_searxng_endpoint(&self.base_url, &self.model) {
             let (content, pairs) = self.search_searxng(query, allowed_domains).await?;
             let citations = pairs.into_iter().map(|(_t, url)| url).collect();
@@ -265,6 +270,9 @@ impl WebSearchClient {
         query: &str,
         allowed_domains: Option<Vec<String>>,
     ) -> Result<(String, Vec<(String, String)>), xai_tool_runtime::ToolError> {
+        if self.model == "tavily" || self.model == "brave" {
+            return self.search_hosted(query, allowed_domains).await;
+        }
         if super::is_searxng_endpoint(&self.base_url, &self.model) {
             return self.search_searxng(query, allowed_domains).await;
         }
@@ -323,6 +331,79 @@ impl WebSearchClient {
             .output_text()
             .unwrap_or_else(|| "No search results found.".to_string());
         let pairs = extract_citation_pairs(&response_obj);
+        Ok((content, pairs))
+    }
+
+    /// Query a hosted provider (Tavily or Brave, chosen by `self.model`)
+    /// and render hits in the same shape as the SearXNG path.
+    async fn search_hosted(
+        &self,
+        query: &str,
+        allowed_domains: Option<Vec<String>>,
+    ) -> Result<(String, Vec<(String, String)>), xai_tool_runtime::ToolError> {
+        let err = |msg: String| {
+            xai_tool_runtime::ToolError::execution(
+                xai_tool_protocol::ToolId::new("web_search").expect("valid"),
+                msg,
+            )
+        };
+        let (allowed, excluded) = self.resolve_filters(allowed_domains);
+        let provider = self.model.as_str();
+        let response = if provider == "tavily" {
+            let url = format!("{}/search", self.base_url.trim_end_matches('/'));
+            self.http
+                .post(&url)
+                .json(&serde_json::json!({
+                    "query": query,
+                    "max_results": 10,
+                    "search_depth": "basic",
+                }))
+                .timeout(super::providers::hosted_search_timeout())
+                .send()
+                .await
+                .map_err(|e| err(format!("Tavily at {url} is unreachable ({e}).")))?
+        } else {
+            let url = format!("{}/res/v1/web/search", self.base_url.trim_end_matches('/'));
+            self.http
+                .get(&url)
+                .query(&[("q", query), ("count", "10")])
+                .header(reqwest::header::ACCEPT, "application/json")
+                .timeout(super::providers::hosted_search_timeout())
+                .send()
+                .await
+                .map_err(|e| err(format!("Brave at {url} is unreachable ({e}).")))?
+        };
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .unwrap_or_else(|_| "Failed to read error body".to_string());
+        if !status.is_success() {
+            let label = if provider == "tavily" {
+                "Tavily"
+            } else {
+                "Brave"
+            };
+            return Err(err(format!("{label} returned {status}: {body}")));
+        }
+        let value: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| err(format!("Failed to parse {provider} JSON: {e}")))?;
+        let parsed = if provider == "tavily" {
+            super::providers::parse_tavily_results(&value)
+        } else {
+            super::providers::parse_brave_results(&value)
+        };
+        let hits: Vec<_> = parsed
+            .into_iter()
+            .filter(|hit| {
+                super::searxng::domain_permitted(&hit.url, allowed.as_deref(), excluded.as_deref())
+            })
+            .collect();
+        let pairs: Vec<(String, String)> = hits
+            .iter()
+            .map(|h| (h.title.clone(), h.url.clone()))
+            .collect();
+        let content = super::searxng::format_searxng_results(query, &hits);
         Ok((content, pairs))
     }
 

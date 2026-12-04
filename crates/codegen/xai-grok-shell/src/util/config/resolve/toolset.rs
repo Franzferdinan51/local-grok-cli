@@ -423,6 +423,10 @@ pub(crate) fn resolve_ask_user_question_params_from_disk(
 pub const WEB_SEARCH_DOMAIN_CONFIG_PATHS: &[&str] = &[
     "toolset.web_search.allowed_domains",
     "toolset.web_search.excluded_domains",
+    "toolset.web_search.provider",
+    "toolset.web_search.searxng_url",
+    "toolset.web_search.tavily_api_key",
+    "toolset.web_search.brave_api_key",
 ];
 
 /// Read a `[toolset.web_search] <key>` string array from the already-merged section.
@@ -473,6 +477,86 @@ fn cap_web_search_domains(list: Option<Vec<String>>, field: &str) -> Option<Vec<
 /// Layer precedence and the allow/exclude atomicity are handled **upstream** by `ConfigLayers`: per-layer normalization couples the two keys, then the normal `deep_merge_toml` picks the whole policy from the winning layer.
 /// This only shapes the already-merged `[toolset.web_search]` section.
 /// Returns `None` when neither filter is set.
+/// Resolve the web_search backend from `[toolset.web_search]`:
+/// `provider` ("searxng" default, "tavily", "brave"), `searxng_url`,
+/// `tavily_api_key`, `brave_api_key`. Degrades to the SearXNG default
+/// on any problem (repo convention for `[toolset.*]`): a missing API
+/// key or an unknown provider must not kill the session, it just
+/// falls back to the local backend with a warning. For SearXNG the
+/// `SEARXNG_URL` / `GROK_SEARXNG_URL` env vars keep priority over the
+/// config value (existing behavior of `default_searxng_url`).
+pub(crate) fn resolve_web_search_config_from_disk(
+    allowed_domains: Option<Vec<String>>,
+    excluded_domains: Option<Vec<String>>,
+) -> xai_grok_tools::implementations::WebSearchConfig {
+    use xai_grok_tools::implementations::WebSearchConfig;
+    let fallback =
+        || WebSearchConfig::local_searxng(allowed_domains.clone(), excluded_domains.clone());
+    let effective = match crate::config::load_effective_config() {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "web_search: failed to load effective config");
+            return fallback();
+        }
+    };
+    let Some(section) = effective.get("toolset").and_then(|t| t.get("web_search")) else {
+        return fallback();
+    };
+    let read_str = |key: &str| -> Option<String> {
+        section
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let provider = read_str("provider")
+        .unwrap_or_else(|| "searxng".to_string())
+        .to_ascii_lowercase();
+    match provider.as_str() {
+        "searxng" => {
+            let env_set = ["SEARXNG_URL", "GROK_SEARXNG_URL"].iter().any(|name| {
+                std::env::var(name)
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false)
+            });
+            if env_set {
+                fallback()
+            } else if let Some(url) = read_str("searxng_url") {
+                WebSearchConfig::local_searxng_with_url(&url, allowed_domains, excluded_domains)
+            } else {
+                fallback()
+            }
+        }
+        "tavily" => match read_str("tavily_api_key") {
+            Some(key) => WebSearchConfig::tavily(key, allowed_domains, excluded_domains),
+            None => {
+                tracing::warn!(
+                    "[toolset.web_search] provider = \"tavily\" but no tavily_api_key is set; \
+                     falling back to SearXNG"
+                );
+                fallback()
+            }
+        },
+        "brave" => match read_str("brave_api_key") {
+            Some(key) => WebSearchConfig::brave(key, allowed_domains, excluded_domains),
+            None => {
+                tracing::warn!(
+                    "[toolset.web_search] provider = \"brave\" but no brave_api_key is set; \
+                     falling back to SearXNG"
+                );
+                fallback()
+            }
+        },
+        other => {
+            tracing::warn!(
+                provider = other,
+                "[toolset.web_search] unknown provider; falling back to SearXNG"
+            );
+            fallback()
+        }
+    }
+}
+
 pub(crate) fn resolve_web_search_domains_from_disk()
 -> Option<xai_grok_sampling_types::WebSearchOptions> {
     let effective = match crate::config::load_effective_config() {
