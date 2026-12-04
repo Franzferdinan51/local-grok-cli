@@ -1432,6 +1432,39 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        "web_search_searxng_url" => {
+            let SettingValue::String(s) = value else {
+                return Err(kind_mismatch("web_search_searxng_url", "String", &value));
+            };
+            xai_grok_shell::util::config::set_web_search_string(
+                "searxng_url".to_string(),
+                s.to_string(),
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
+        "web_search_tavily_api_key" => {
+            let SettingValue::String(s) = value else {
+                return Err(kind_mismatch("web_search_tavily_api_key", "String", &value));
+            };
+            xai_grok_shell::util::config::set_web_search_string(
+                "tavily_api_key".to_string(),
+                s.to_string(),
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
+        "web_search_brave_api_key" => {
+            let SettingValue::String(s) = value else {
+                return Err(kind_mismatch("web_search_brave_api_key", "String", &value));
+            };
+            xai_grok_shell::util::config::set_web_search_string(
+                "brave_api_key".to_string(),
+                s.to_string(),
+            )
+            .await
+            .map_err(|e| e.to_string())
+        }
         other => Err(format!("unknown setting key for persist: `{other}`")),
     }
 }

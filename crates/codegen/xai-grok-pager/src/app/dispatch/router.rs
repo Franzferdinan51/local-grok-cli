@@ -90,7 +90,8 @@ use super::settings::setters::{
     set_respect_manual_folds, set_screen_mode, set_scroll_lines, set_scroll_mode, set_scroll_speed,
     set_show_thinking_blocks, set_show_tips, set_simple_mode, set_subagent_model_inheritance,
     set_theme, set_timeline, set_timestamps, set_vim_mode, set_voice_capture_mode,
-    set_voice_keybind_enabled, set_voice_stt_language, set_web_search_provider,
+    set_voice_keybind_enabled, set_voice_stt_language, set_web_search_brave_api_key,
+    set_web_search_provider, set_web_search_searxng_url, set_web_search_tavily_api_key,
 };
 use super::settings::ui::{
     dispatch_confirm_reset_setting, dispatch_open_command_palette, dispatch_open_howto_guides,
@@ -1197,6 +1198,9 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::ClearDecisionModel => clear_decision_model(app),
         Action::SetDecisionEnabled(v) => set_decision_enabled(app, v),
         Action::SetWebSearchProvider(v) => set_web_search_provider(app, v),
+        Action::SetWebSearchSearxngUrl(v) => set_web_search_searxng_url(app, v),
+        Action::SetWebSearchTavilyApiKey(v) => set_web_search_tavily_api_key(app, v),
+        Action::SetWebSearchBraveApiKey(v) => set_web_search_brave_api_key(app, v),
         Action::SetMaxThoughtsWidth(v) => set_max_thoughts_width(app, v),
         Action::SetShowTips(v) => set_show_tips(app, v),
         Action::SetAutoUpdate(v) => set_auto_update(app, v),

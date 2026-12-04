@@ -808,6 +808,15 @@ pub fn current_value_for(
         "web_search_provider" => Some(SettingValue::Enum(canonical_web_search_provider(Some(
             &xai_grok_shell::util::config::load_web_search_provider(),
         )))),
+        "web_search_searxng_url" => Some(SettingValue::String(
+            xai_grok_shell::util::config::load_web_search_string("searxng_url"),
+        )),
+        "web_search_tavily_api_key" => Some(SettingValue::String(
+            xai_grok_shell::util::config::load_web_search_string("tavily_api_key"),
+        )),
+        "web_search_brave_api_key" => Some(SettingValue::String(
+            xai_grok_shell::util::config::load_web_search_string("brave_api_key"),
+        )),
 
         _ => None,
     }
@@ -1302,6 +1311,18 @@ mod tests {
                         xai_grok_systemone::SystemOneConfig::default().enabled,
                         *default,
                         "decision_enabled default drifts from SystemOneConfig::default().enabled",
+                    );
+                }
+                (
+                    "web_search_searxng_url"
+                    | "web_search_tavily_api_key"
+                    | "web_search_brave_api_key",
+                    SettingKind::String { default, .. },
+                ) => {
+                    assert_eq!(
+                        *default, "",
+                        "web_search string settings default to empty (unset) — \
+                         the backend resolver applies its own fallback",
                     );
                 }
                 ("web_search_provider", SettingKind::Enum { default, .. }) => {

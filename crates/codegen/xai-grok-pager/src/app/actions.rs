@@ -585,6 +585,9 @@ pub enum Action {
     /// off disables every D1 decide/route call and the pre-tool reviewer.
     SetDecisionEnabled(bool),
     SetWebSearchProvider(String),
+    SetWebSearchSearxngUrl(String),
+    SetWebSearchTavilyApiKey(String),
+    SetWebSearchBraveApiKey(String),
     /// Commit the `show_tips` preference. Persisted to `[cli].show_tips`.
     /// Restart-required: tips are resolved once at startup.
     SetShowTips(bool),

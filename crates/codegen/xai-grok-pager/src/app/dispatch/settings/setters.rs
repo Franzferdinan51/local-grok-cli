@@ -2117,6 +2117,84 @@ pub(in crate::app::dispatch) fn set_web_search_provider(
     }]
 }
 
+/// Shared dispatcher for the web_search string settings (SearXNG
+/// address + hosted provider API keys). Config-only, like the provider
+/// picker: the persisted `[toolset.web_search]` field is the state.
+/// An empty value clears the field on disk. The toast never echoes
+/// API keys — `toast_label` says what changed, not the secret.
+fn set_web_search_string(
+    app: &mut AppView,
+    key: &'static str,
+    field: &'static str,
+    toast_label: &str,
+    value: String,
+) -> Vec<Effect> {
+    let value = value.trim().to_string();
+    let prev = xai_grok_shell::util::config::load_web_search_string(field);
+    if prev == value {
+        return vec![];
+    }
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key,
+        field,
+        "setting changed",
+    );
+    if value.is_empty() {
+        app.show_toast(&format!("\u{2713} {toast_label} cleared"));
+    } else {
+        app.show_toast(&format!("\u{2713} {toast_label} saved"));
+    }
+    vec![Effect::PersistSetting {
+        key,
+        value: crate::settings::SettingValue::String(value),
+        rollback_value: crate::settings::SettingValue::String(prev),
+    }]
+}
+
+/// Outer dispatcher for `Action::SetWebSearchSearxngUrl`.
+pub(in crate::app::dispatch) fn set_web_search_searxng_url(
+    app: &mut AppView,
+    value: String,
+) -> Vec<Effect> {
+    set_web_search_string(
+        app,
+        "web_search_searxng_url",
+        "searxng_url",
+        "SearXNG address",
+        value,
+    )
+}
+
+/// Outer dispatcher for `Action::SetWebSearchTavilyApiKey`.
+pub(in crate::app::dispatch) fn set_web_search_tavily_api_key(
+    app: &mut AppView,
+    value: String,
+) -> Vec<Effect> {
+    set_web_search_string(
+        app,
+        "web_search_tavily_api_key",
+        "tavily_api_key",
+        "Tavily API key",
+        value,
+    )
+}
+
+/// Outer dispatcher for `Action::SetWebSearchBraveApiKey`.
+pub(in crate::app::dispatch) fn set_web_search_brave_api_key(
+    app: &mut AppView,
+    value: String,
+) -> Vec<Effect> {
+    set_web_search_string(
+        app,
+        "web_search_brave_api_key",
+        "brave_api_key",
+        "Brave API key",
+        value,
+    )
+}
+
 /// Outer dispatcher for `Action::ClearDecisionModel`.
 /// Resets the persisted override to the built-in baseline (`d1-2b`).
 pub(in crate::app::dispatch) fn clear_decision_model(app: &mut AppView) -> Vec<Effect> {

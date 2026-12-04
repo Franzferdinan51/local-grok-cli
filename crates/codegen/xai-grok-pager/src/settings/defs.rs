@@ -5,6 +5,7 @@
 
 use super::registry::{
     DynamicEnumSource, EnumChoice, SettingCategory, SettingKind, SettingMeta, SettingOwner,
+    StringValidator,
 };
 use crate::appearance::ScrollMode;
 use crate::appearance::TextSelection;
@@ -1649,6 +1650,48 @@ pub fn default_settings() -> Vec<SettingMeta> {
                 default: "searxng",
                 choices: WEB_SEARCH_PROVIDER_CHOICES,
                 supports_preview: false,
+            },
+            restart_required: false,
+            hidden_in_minimal: false,
+        },
+        SettingMeta {
+            key: "web_search_searxng_url",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shell,
+            label: "SearXNG address",
+            description: "Address of your SearXNG instance for the web_search tool, written to [toolset.web_search] searxng_url in config.toml. Empty = the built-in default http://127.0.0.1:8888. Applies to new sessions.",
+            keywords: &["web", "search", "searxng", "url", "address", "server"],
+            kind: SettingKind::String {
+                default: "",
+                validator: StringValidator::Any,
+            },
+            restart_required: false,
+            hidden_in_minimal: false,
+        },
+        SettingMeta {
+            key: "web_search_tavily_api_key",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shell,
+            label: "Tavily API key",
+            description: "API key for the Tavily web search backend, written to [toolset.web_search] tavily_api_key in config.toml. Only used when the web search provider is Tavily. Empty = not set. Applies to new sessions.",
+            keywords: &["web", "search", "tavily", "api", "key", "token"],
+            kind: SettingKind::String {
+                default: "",
+                validator: StringValidator::Any,
+            },
+            restart_required: false,
+            hidden_in_minimal: false,
+        },
+        SettingMeta {
+            key: "web_search_brave_api_key",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shell,
+            label: "Brave API key",
+            description: "API key (subscription token) for the Brave web search backend, written to [toolset.web_search] brave_api_key in config.toml. Only used when the web search provider is Brave. Empty = not set. Applies to new sessions.",
+            keywords: &["web", "search", "brave", "api", "key", "token"],
+            kind: SettingKind::String {
+                default: "",
+                validator: StringValidator::Any,
             },
             restart_required: false,
             hidden_in_minimal: false,

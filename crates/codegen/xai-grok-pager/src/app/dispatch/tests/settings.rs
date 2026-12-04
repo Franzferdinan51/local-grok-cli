@@ -1243,6 +1243,18 @@ fn every_setting_has_action_for_reset_arm() {
             if meta.key == "default_model" {
                 continue;
             }
+            // The web_search string fields are disk-backed (config-only):
+            // current_value_for reads config.toml directly, and this
+            // harness cannot move the on-disk value, so the round-trip
+            // is unobservable here — same class as default_model above.
+            // (web_search_provider escapes only because the live value
+            // happens to equal its default.)
+            if matches!(
+                meta.key,
+                "web_search_searxng_url" | "web_search_tavily_api_key" | "web_search_brave_api_key"
+            ) {
+                continue;
+            }
             let mut app = test_app_with_agent();
             move_setting_away_from_default(&mut app, meta.key);
             let _ = dispatch(action.unwrap(), &mut app);
@@ -1809,6 +1821,24 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         }
         "web_search_provider" => {
             let _ = dispatch(Action::SetWebSearchProvider("tavily".to_string()), app);
+        }
+        "web_search_searxng_url" => {
+            let _ = dispatch(
+                Action::SetWebSearchSearxngUrl("http://example.invalid:9999".to_string()),
+                app,
+            );
+        }
+        "web_search_tavily_api_key" => {
+            let _ = dispatch(
+                Action::SetWebSearchTavilyApiKey("test-tavily-key".to_string()),
+                app,
+            );
+        }
+        "web_search_brave_api_key" => {
+            let _ = dispatch(
+                Action::SetWebSearchBraveApiKey("test-brave-key".to_string()),
+                app,
+            );
         }
         "voice_keybind_enabled" => {
             let _ = dispatch(Action::SetVoiceKeybindEnabled(false), app);

@@ -1062,6 +1062,9 @@ pub(super) fn action_for_string(
                     .map(Action::SetDecisionModel)
             }
         }
+        "web_search_searxng_url" => Some(Action::SetWebSearchSearxngUrl(value)),
+        "web_search_tavily_api_key" => Some(Action::SetWebSearchTavilyApiKey(value)),
+        "web_search_brave_api_key" => Some(Action::SetWebSearchBraveApiKey(value)),
 
         _ => {
             let _ = value;

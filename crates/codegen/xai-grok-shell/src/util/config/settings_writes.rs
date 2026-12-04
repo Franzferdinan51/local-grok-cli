@@ -402,6 +402,60 @@ pub fn load_web_search_provider() -> String {
         .unwrap_or_else(|| "searxng".to_string())
 }
 
+/// Load one string field of `[toolset.web_search]` from the effective
+/// config ("" when unset). `field` is one of `searxng_url`,
+/// `tavily_api_key`, `brave_api_key`.
+pub fn load_web_search_string(field: &str) -> String {
+    let Ok(effective) = crate::config::load_effective_config() else {
+        return String::new();
+    };
+    effective
+        .get("toolset")
+        .and_then(|t| t.get("web_search"))
+        .and_then(|w| w.get(field))
+        .and_then(|v| v.as_str())
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Persist one string field of `[toolset.web_search]` in config.toml.
+/// An empty value REMOVES the key, so clearing the field in Settings
+/// unsets it (the backend resolver then falls back to its default).
+pub async fn set_web_search_string(field: String, value: String) -> Result<()> {
+    let home = xai_dirs::grok_home();
+    let path = home.join("config.toml");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut table: toml::Table = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_default();
+    let toolset = table
+        .entry("toolset".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let Some(toolset_map) = toolset.as_table_mut() else {
+        anyhow::bail!("config [toolset] is not a table");
+    };
+    let web_search = toolset_map
+        .entry("web_search".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let Some(ws_map) = web_search.as_table_mut() else {
+        anyhow::bail!("config [toolset.web_search] is not a table");
+    };
+    let value = value.trim().to_string();
+    if value.is_empty() {
+        ws_map.remove(&field);
+    } else {
+        ws_map.insert(field, toml::Value::String(value));
+    }
+    let text = table.to_string();
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
 /// Persist `[toolset.web_search] provider` in config.toml
 /// (read-modify-write, other keys preserved, temp file + rename).
 pub async fn set_web_search_provider(value: String) -> Result<()> {

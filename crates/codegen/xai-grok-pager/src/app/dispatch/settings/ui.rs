@@ -669,6 +669,15 @@ pub(in crate::app::dispatch) fn action_for_reset(
         ("web_search_provider", SettingValue::Enum(s)) => {
             Some(Action::SetWebSearchProvider((*s).to_string()))
         }
+        ("web_search_searxng_url", SettingValue::String(s)) => {
+            Some(Action::SetWebSearchSearxngUrl((*s).to_string()))
+        }
+        ("web_search_tavily_api_key", SettingValue::String(s)) => {
+            Some(Action::SetWebSearchTavilyApiKey((*s).to_string()))
+        }
+        ("web_search_brave_api_key", SettingValue::String(s)) => {
+            Some(Action::SetWebSearchBraveApiKey((*s).to_string()))
+        }
         ("simple_mode", SettingValue::Bool(b)) => Some(Action::SetSimpleMode(*b)),
         ("contextual_hints.undo", SettingValue::Bool(b)) => Some(Action::SetContextualHintUndo(*b)),
         ("contextual_hints.plan_mode", SettingValue::Bool(b)) => {
@@ -843,6 +852,15 @@ pub(in crate::app::dispatch) fn action_for_reset(
         ("decision_enabled", SettingValue::Bool(b)) => Some(Action::SetDecisionEnabled(*b)),
         ("web_search_provider", SettingValue::Enum(s)) => {
             Some(Action::SetWebSearchProvider((*s).to_string()))
+        }
+        ("web_search_searxng_url", SettingValue::String(s)) => {
+            Some(Action::SetWebSearchSearxngUrl((*s).to_string()))
+        }
+        ("web_search_tavily_api_key", SettingValue::String(s)) => {
+            Some(Action::SetWebSearchTavilyApiKey((*s).to_string()))
+        }
+        ("web_search_brave_api_key", SettingValue::String(s)) => {
+            Some(Action::SetWebSearchBraveApiKey((*s).to_string()))
         }
 
         _ => None,
@@ -1146,6 +1164,10 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("decision_enabled", SettingValue::Bool(_)) => {}
         // web_search_provider: disk-only state, same as decision_enabled.
         ("web_search_provider", SettingValue::Enum(_)) => {}
+        // web_search string fields: disk-only state, same as above.
+        ("web_search_searxng_url", SettingValue::String(_)) => {}
+        ("web_search_tavily_api_key", SettingValue::String(_)) => {}
+        ("web_search_brave_api_key", SettingValue::String(_)) => {}
 
         _ => {
             tracing::error!(

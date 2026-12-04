@@ -1,3 +1,7 @@
+# Grok Local 0.9.1
+
+- Web search connection fields in Settings: alongside the provider picker, the SearXNG address (`searxng_url`), Tavily API key (`tavily_api_key`), and Brave API key (`brave_api_key`) are now editable text fields in Settings -> Agent. They write the same `[toolset.web_search]` section of config.toml; clearing a field removes the key, and the save toast never echoes API keys.
+
 # Grok Local 0.9.0
 
 - Web search provider settings: the web_search tool can now use SearXNG at a configured address, Tavily, or Brave. Set them in Settings -> Agent -> "Web search provider", or in config.toml under `[toolset.web_search]` (`provider`, `searxng_url`, `tavily_api_key`, `brave_api_key`). The `SEARXNG_URL` env var still wins over the config address. Before this, the SearXNG address was compiled in as `http://127.0.0.1:8888` with no config or settings surface, so a SearXNG server on another machine could not be used at all.

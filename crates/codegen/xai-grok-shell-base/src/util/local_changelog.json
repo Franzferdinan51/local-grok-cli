@@ -1,6 +1,11 @@
 [
   {
     "category": "features",
+    "description": "The web search connection fields are now editable in Settings: SearXNG address, Tavily API key, and Brave API key are type-in fields next to the provider picker (Agent settings), writing the same [toolset.web_search] config section. Clearing a field unsets it.",
+    "breaking_change": false
+  },
+  {
+    "category": "features",
     "description": "Web search providers are now configurable: pick SearXNG (your own instance, with a configurable address), Tavily, or Brave in Settings or via [toolset.web_search] in config.toml (provider, searxng_url, tavily_api_key, brave_api_key). Previously the SearXNG address was a compiled-in localhost default changeable only by env var.",
     "breaking_change": false
   },

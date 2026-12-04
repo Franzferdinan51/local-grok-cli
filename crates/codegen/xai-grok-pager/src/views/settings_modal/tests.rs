@@ -733,6 +733,10 @@ fn rows_contain_categories_and_settings_through_pr_14() {
             "plan_mode",
             // SHELL-owned web_search_provider (Agent category).
             "web_search_provider",
+            // SHELL-owned web_search string fields (Agent category).
+            "web_search_searxng_url",
+            "web_search_tavily_api_key",
+            "web_search_brave_api_key",
             // SHELL-owned coding_data_sharing (Privacy category).
             "coding_data_sharing",
             // SHELL-owned default_model (Models category).
