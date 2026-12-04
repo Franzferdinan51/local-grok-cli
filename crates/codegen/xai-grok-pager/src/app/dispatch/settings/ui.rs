@@ -808,6 +808,21 @@ pub(in crate::app::dispatch) fn action_for_reset(
                 None
             }
         }
+        // decision_model: empty becomes Clear, non-empty is a skew guard
+        ("decision_model", SettingValue::String(s)) => {
+            if s.is_empty() {
+                Some(Action::ClearDecisionModel)
+            } else {
+                tracing::error!(
+                    target: "settings",
+                    value = %s,
+                    "action_for_reset(decision_model) received non-empty default — \
+                     registry/dispatch skew (default should be empty string)",
+                );
+                None
+            }
+        }
+        ("decision_enabled", SettingValue::Bool(b)) => Some(Action::SetDecisionEnabled(*b)),
 
         _ => None,
     }
@@ -1101,6 +1116,13 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
             };
             set_fork_secondary_model_inner(app, restored);
         }
+        // decision_model: no in-memory mirror exists — the value lives only
+        // in `[systemone] decision_model` on disk, and a failed persist never
+        // changed it, so there is nothing to restore. The modal refresh at
+        // the end of this function re-reads the on-disk value.
+        ("decision_model", SettingValue::String(_)) => {}
+        // decision_enabled: same as decision_model — disk is the only state.
+        ("decision_enabled", SettingValue::Bool(_)) => {}
 
         _ => {
             tracing::error!(

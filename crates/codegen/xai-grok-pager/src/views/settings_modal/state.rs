@@ -913,6 +913,7 @@ pub(super) fn action_for_bool(key: SettingKey, new: bool) -> Option<Action> {
     match key {
         "compact_mode" => Some(Action::SetCompactMode(new)),
         "show_timestamps" => Some(Action::SetTimestamps(new)),
+        "decision_enabled" => Some(Action::SetDecisionEnabled(new)),
         "show_timeline" => Some(Action::SetTimeline(new)),
         "simple_mode" => Some(Action::SetSimpleMode(new)),
         "contextual_hints.undo" => Some(Action::SetContextualHintUndo(new)),
@@ -1049,6 +1050,15 @@ pub(super) fn action_for_string(
                 snapshot
                     .resolve_model_name(&value)
                     .map(Action::SetForkSecondaryModel)
+            }
+        }
+        "decision_model" => {
+            if value.is_empty() {
+                Some(Action::ClearDecisionModel)
+            } else {
+                snapshot
+                    .resolve_model_name(&value)
+                    .map(Action::SetDecisionModel)
             }
         }
 

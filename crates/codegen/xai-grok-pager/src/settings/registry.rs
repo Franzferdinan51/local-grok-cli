@@ -777,6 +777,26 @@ pub fn current_value_for(
                     .unwrap_or_else(|| ui.fork_secondary_model.clone())
             }
         })),
+        // decision_model: no UiConfig mirror — the value lives in
+        // `[systemone] decision_model` and is read fresh from
+        // SystemOneConfig on every read. The baseline (the D1 default)
+        // folds to the empty string, same contract as fork_secondary_model.
+        "decision_model" => Some(SettingValue::String({
+            let current = xai_grok_systemone::SystemOneConfig::load().decision_model;
+            if current == xai_grok_systemone::route::DEFAULT_DECISION_MODEL {
+                String::new()
+            } else {
+                pager
+                    .available_models
+                    .iter()
+                    .find(|(_, id)| id.0.as_ref() == current.as_str())
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_else(|| current.clone())
+            }
+        })),
+        "decision_enabled" => Some(SettingValue::Bool(
+            xai_grok_systemone::SystemOneConfig::load().enabled,
+        )),
 
         _ => None,
     }
@@ -1248,6 +1268,29 @@ mod tests {
                          `always_allow_all_sessions` — the on-disk source of truth is \
                          `UiConfig::default_selected_permission: Option<String>` (defaults to \
                          None, mapped to the `always_allow_all_sessions` canonical)",
+                    );
+                }
+                // decision_model: the empty-string default means "no opinion"
+                ("decision_model", SettingKind::DynamicEnum { default, .. }) => {
+                    assert_eq!(
+                        *default, "",
+                        "decision_model registry default must be empty string — \
+                         the live default is `xai_grok_systemone::route::DEFAULT_DECISION_MODEL` and the \
+                         current_value_for arm folds matching values to the empty sentinel",
+                    );
+                    // Cross-check: the SystemOne default IS the built-in default.
+                    assert_eq!(
+                        xai_grok_systemone::SystemOneConfig::default().decision_model,
+                        xai_grok_systemone::route::DEFAULT_DECISION_MODEL,
+                        "SystemOneConfig::default().decision_model must equal \
+                         route::DEFAULT_DECISION_MODEL — drift here breaks the empty-fold contract",
+                    );
+                }
+                ("decision_enabled", SettingKind::Bool { default }) => {
+                    assert_eq!(
+                        xai_grok_systemone::SystemOneConfig::default().enabled,
+                        *default,
+                        "decision_enabled default drifts from SystemOneConfig::default().enabled",
                     );
                 }
                 // fork_secondary_model: the empty-string default means "no opinion"

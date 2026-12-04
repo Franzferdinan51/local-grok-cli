@@ -181,6 +181,25 @@ impl SystemOneConfig {
         Self::save_systemone_key("model_selection", sel.as_str(), "save_model_selection")
     }
 
+    /// Persist the decision-model setting to `[systemone] decision_model`.
+    /// Fail-open: returns `false` on any IO/parse error, `true` on success.
+    pub fn save_decision_model(model: &str) -> bool {
+        Self::save_systemone_key("decision_model", model, "save_decision_model")
+    }
+
+    /// Persist the master decision-layer switch to `[systemone] enabled`
+    /// (the same flag the env kill-switch drives; [`Self::routing_active`]
+    /// gates every decide/route/suggest entry point on it). Audited like
+    /// every other `[systemone]` write. Fail-open.
+    pub fn save_enabled(enabled: bool) -> bool {
+        Self::save_systemone_key_at_with_source(
+            &xai_dirs::grok_home(),
+            "enabled",
+            toml::Value::Boolean(enabled),
+            "save_enabled",
+        )
+    }
+
     fn save_systemone_key(key: &str, value: &str, source: &str) -> bool {
         Self::save_systemone_key_at_with_source(
             &xai_dirs::grok_home(),

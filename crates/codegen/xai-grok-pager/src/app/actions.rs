@@ -576,6 +576,14 @@ pub enum Action {
     /// Clear the persisted fork-secondary model, restoring the built-in default.
     /// Active agent keeps its value; next fork uses the default.
     ClearForkSecondaryModel,
+    /// Commit the SystemOne decision model. Typed `ModelId` payload, persisted to `[systemone].decision_model`.
+    /// Only d1-family ids are honored (enforced at the shell helper boundary).
+    SetDecisionModel(acp::ModelId),
+    /// Clear the persisted decision model, restoring the built-in default (`d1-2b`).
+    ClearDecisionModel,
+    /// Commit the decision-layer master switch. Persisted to `[systemone].enabled`;
+    /// off disables every D1 decide/route call and the pre-tool reviewer.
+    SetDecisionEnabled(bool),
     /// Commit the `show_tips` preference. Persisted to `[cli].show_tips`.
     /// Restart-required: tips are resolved once at startup.
     SetShowTips(bool),

@@ -1985,6 +1985,141 @@ pub(in crate::app::dispatch) fn clear_fork_secondary_model(app: &mut AppView) ->
     }]
 }
 
+// decision_model (SystemOne D1): SHELL-owned, persisted to `[systemone]
+// decision_model` in config.toml. Unlike fork_secondary_model there is no
+// UiConfig mirror — the value is read fresh from SystemOneConfig wherever
+// it is displayed or consumed, so these setters only validate, persist,
+// and toast. Only d1-family ids are honored: the decision layer's own
+// rule is that a chat model can never be named into the decision seat.
+
+/// Toast format for `decision_model`.
+fn save_decision_model_toast(value: &str) -> String {
+    format!("\u{2713} Decision model: {value}")
+}
+
+/// Outer dispatcher for `Action::SetDecisionModel`: validate, persist, toast.
+/// Idempotent: the same id is a no-op.
+pub(in crate::app::dispatch) fn set_decision_model(
+    app: &mut AppView,
+    new_id: acp::ModelId,
+) -> Vec<Effect> {
+    let ActiveView::Agent(aid) = app.active_view else {
+        tracing::error!(
+            target: "settings",
+            key = "decision_model",
+            "Action::SetDecisionModel dispatched with no active agent — no-op",
+        );
+        return vec![];
+    };
+    let (new_display, available_has_new) = {
+        let Some(agent) = app.agents.get(&aid) else {
+            tracing::error!(
+                target: "settings",
+                key = "decision_model",
+                "Action::SetDecisionModel: active_view::Agent points to missing agent",
+            );
+            return vec![];
+        };
+        let display = agent.session.models.display_name_for(&new_id);
+        let has = agent.session.models.available.contains_key(&new_id);
+        (display, has)
+    };
+    if !available_has_new {
+        tracing::error!(
+            target: "settings",
+            key = "decision_model",
+            id = ?new_id,
+            "Action::SetDecisionModel dispatched with id not in catalog — \
+             validator skew; no-op",
+        );
+        return vec![];
+    }
+    let new_id_str = new_id.0.to_string();
+    if !new_id_str.to_ascii_lowercase().starts_with("d1") {
+        app.show_toast("Decision model must be a d1-family model");
+        return vec![];
+    }
+    let prev_id_str = xai_grok_systemone::SystemOneConfig::load().decision_model;
+    if prev_id_str == new_id_str {
+        // Idempotent fast-path: no-op for redundant writes.
+        return vec![];
+    }
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key = "decision_model",
+        new = ?new_display,
+        new_id = %new_id_str,
+        prev_id = %prev_id_str,
+        "setting changed",
+    );
+    app.show_toast(&save_decision_model_toast(&new_display));
+    vec![Effect::PersistSetting {
+        key: "decision_model",
+        value: crate::settings::SettingValue::String(new_id_str),
+        rollback_value: crate::settings::SettingValue::String(prev_id_str),
+    }]
+}
+
+/// Outer dispatcher for `Action::SetDecisionEnabled`.
+/// Config-only setting (no in-memory mirror): the persisted `[systemone]
+/// enabled` flag is the state, read fresh by every decision call site.
+pub(in crate::app::dispatch) fn set_decision_enabled(
+    app: &mut AppView,
+    new: bool,
+) -> Vec<Effect> {
+    let prev = xai_grok_systemone::SystemOneConfig::load().enabled;
+    if prev == new {
+        return vec![];
+    }
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key = "decision_enabled",
+        value = new,
+        "setting changed",
+    );
+    app.show_toast(if new {
+        "\u{2713} Decision layer on"
+    } else {
+        "\u{2713} Decision layer off"
+    });
+    vec![Effect::PersistSetting {
+        key: "decision_enabled",
+        value: crate::settings::SettingValue::Bool(new),
+        rollback_value: crate::settings::SettingValue::Bool(prev),
+    }]
+}
+
+/// Outer dispatcher for `Action::ClearDecisionModel`.
+/// Resets the persisted override to the built-in baseline (`d1-2b`).
+pub(in crate::app::dispatch) fn clear_decision_model(app: &mut AppView) -> Vec<Effect> {
+    let baseline = xai_grok_systemone::route::DEFAULT_DECISION_MODEL;
+    let prev_id_str = xai_grok_systemone::SystemOneConfig::load().decision_model;
+    if prev_id_str == baseline {
+        // Idempotent: already at baseline.
+        app.show_toast("\u{2713} Decision model: already at default");
+        return vec![];
+    }
+    tracing::info!(
+        target: "settings",
+        key = "decision_model",
+        value = "<cleared>",
+        prev_id = %prev_id_str,
+        "setting changed",
+    );
+    refresh_open_settings_modals(app);
+    app.show_toast("\u{2713} Decision model: cleared");
+    vec![Effect::PersistSetting {
+        key: "decision_model",
+        // Persist payload is the empty sentinel: the shell helper interprets
+        // empty as "restore the baseline default", the same contract as
+        // `fork_secondary_model`.
+        value: crate::settings::SettingValue::String(String::new()),
+        rollback_value: crate::settings::SettingValue::String(prev_id_str),
+    }]
+}
+
 // The `web_search_model`, `session_summary_model`, and `default_reasoning_effort` setters were removed alongside their registry entries
 // Mirror fields and TOML schema stay for compat
 

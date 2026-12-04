@@ -351,6 +351,49 @@ pub async fn set_fork_secondary_model(value: String) -> Result<()> {
     .await
 }
 
+/// Persist `[systemone].decision_model` (the SystemOne D1 decision model).
+/// Empty string restores the built-in default (`d1-2b`). Only d1-family
+/// ids are honored — the decision layer's own rule (a chat model can
+/// never be named into the decision seat) — anything else returns `Err`.
+/// The write goes through `SystemOneConfig`'s audited persister, so the
+/// change lands in `config-changes.log` like every other `[systemone]`
+/// change. A length over [`MAX_DEFAULT_MODEL_LEN`] returns `Err`.
+pub async fn set_decision_model(value: String) -> Result<()> {
+    if value.len() > MAX_DEFAULT_MODEL_LEN {
+        anyhow::bail!(
+            "decision_model name too long ({} > {} bytes)",
+            value.len(),
+            MAX_DEFAULT_MODEL_LEN
+        );
+    }
+    let target = if value.is_empty() {
+        xai_grok_systemone::route::DEFAULT_DECISION_MODEL.to_string()
+    } else {
+        if !value.to_ascii_lowercase().starts_with("d1") {
+            anyhow::bail!(
+                "decision_model must be a d1-family model (got {value})"
+            );
+        }
+        value
+    };
+    if !xai_grok_systemone::SystemOneConfig::save_decision_model(&target) {
+        anyhow::bail!("decision_model persist failed");
+    }
+    Ok(())
+}
+
+/// Persist the decision-layer master switch to `[systemone] enabled` via
+/// [`SystemOneConfig::save_enabled`] (audited like every `[systemone]`
+/// write). Off disables every D1 decide/route call — the harness runs
+/// without the decision layer — and the pre-tool reviewer reads the same
+/// flag from the same file.
+pub async fn set_decision_enabled(enabled: bool) -> Result<()> {
+    if !xai_grok_systemone::SystemOneConfig::save_enabled(enabled) {
+        anyhow::bail!("decision_enabled persist failed");
+    }
+    Ok(())
+}
+
 /// Bounds for [`set_max_thoughts_width`].
 /// They mirror the pager's registry consts; a CI test pins the agreement.
 const MAX_THOUGHTS_WIDTH_SHELL_MIN: i64 = 40;

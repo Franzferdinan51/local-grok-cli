@@ -1618,5 +1618,38 @@ pub fn default_settings() -> Vec<SettingMeta> {
             restart_required: false,
             hidden_in_minimal: false,
         },
+        SettingMeta {
+            key: "decision_enabled",
+            category: SettingCategory::Models,
+            owner: SettingOwner::Shell,
+            label: "Decision layer (D1)",
+            description: "Master switch for the SystemOne D1 decision layer — the pre-tool reviewer and the harness's decide and plan-ranking calls. Off means those run without D1 decisions. Writes `[systemone] enabled`.",
+            keywords: &["decision", "d1", "systemone", "enable", "disable", "kill switch"],
+            kind: SettingKind::Bool { default: true },
+            restart_required: false,
+            hidden_in_minimal: false,
+        },
+        SettingMeta {
+            key: "decision_model",
+            category: SettingCategory::Models,
+            owner: SettingOwner::Shell,
+            label: "Decision model (D1)",
+            description: "SystemOne decision model: the D1 head that makes the harness's decisions — decide answers, plan ranking, and tool-use verdicts. It does not pick the chat model. Only d1-family models are honored. Pick `(no override)` to clear.",
+            keywords: &[
+                "decision",
+                "d1",
+                "systemone",
+                "model",
+                "route",
+                "models",
+            ],
+            kind: SettingKind::DynamicEnum {
+                default: "",
+                source: DynamicEnumSource::ActiveModelCatalog,
+                supports_preview: false,
+            },
+            restart_required: false,
+            hidden_in_minimal: false,
+        },
     ]
 }
