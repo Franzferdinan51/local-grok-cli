@@ -987,20 +987,17 @@ pub async fn run_single_turn(
     {
         agent_config.reasoning_effort_override = Some(effort);
     }
-    // `--model auto`: automatic model selection. The router's best-value
-    // pick (top of the expected-utility ranking) becomes the default model
-    // for this run, resolved against the model catalog by the normal `-m`
-    // path (unknown ids fall back silently — fail-open). A named `--model`
-    // behaves as before and always wins over the router.
+    // `--model auto`: automatic model selection was REMOVED (P0-3,
+    // 2026-12-05) — the decision layer never chooses the model. `auto`
+    // now falls through to the configured/pinned model, with a notice.
+    // A named `--model` behaves as before.
     let model_for_switch = headless_model_switch_target(options.model.as_deref());
     if let Some(model) = model_for_switch {
         agent_config.default_model_override = Some(model.to_string());
-    } else if model_selection == xai_grok_systemone::ModelSelection::Auto
-        && let Some(decision) = systemone_route.as_ref()
-        && let Some(pick) = decision.auto_model_pick(model_selection)
-    {
-        eprint_line(&format!("systemone: model selection auto → {pick}"));
-        agent_config.default_model_override = Some(pick.to_string());
+    } else if options.model.as_deref() == Some("auto") {
+        eprint_line(
+            "systemone: --model auto no longer selects a model (automatic selection removed); using the configured model",
+        );
     }
     agent_config.resolve_runtime_fields(&xai_grok_shell::agent::config::RuntimeResolutionContext {
         raw_config: &raw_config,

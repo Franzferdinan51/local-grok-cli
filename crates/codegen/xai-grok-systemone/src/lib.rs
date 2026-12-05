@@ -16,7 +16,7 @@
 //! # Decision surfaces (Phase 3)
 //!
 //! Newer shims attach a scored surface to the route: `uncertain`, `margin`,
-//! `calibrated_probabilities`, `ranked_models` (expected-utility order,
+//! `calibrated_probabilities`,
 //! advisory), `ranked_tools` with `tool_scoring` (`"full"` | `"skipped"`).
 //! - [`RouteDecision::uncertain`] disables pruning unconditionally.
 //! - [`RouteDecision::has_shim_tool_ranking`]: when true, the shim's ranked
@@ -58,7 +58,7 @@
 //! # Model selection
 //!
 //! The router's model pick (`model_id`) and the expected-utility ranking
-//! (`ranked_models`) drive actual model selection **only** when the user
+//! model picks are never applied: the decision layer does not choose models (P0-3). The old ranked-models surface was removed; earlier text said it could drive selection **only** when the user
 //! opted into [`ModelSelection::Auto`] — and only for ids that resolve
 //! against the caller's model catalog (explicit user configuration always
 //! wins; unknown ids keep the current model; fail-open throughout).
@@ -83,8 +83,8 @@ pub use decide::{
 pub use records::{record_decide_decision, record_route_decision};
 pub use route::{
     DEFAULT_DECISION_MODEL, DEFAULT_FAST_MODEL, Effort, ModelSelection, PlanInput, PlanRanking,
-    RankedModel, RankedTool, RouteDecision, RouteSource, SecondOpinion, ThinkingMode, Tier,
-    rank_plans, route_for_task,
+    RankedTool, RouteDecision, RouteSource, SecondOpinion, ThinkingMode, Tier, rank_plans,
+    route_for_task,
 };
 pub use shim::{RouterStatus, ensure_router};
 pub use state::LastRoute;

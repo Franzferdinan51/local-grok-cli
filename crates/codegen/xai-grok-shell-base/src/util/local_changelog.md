@@ -1,3 +1,7 @@
+# Grok Local 0.10.0
+
+- P0-3: the decision layer never chooses the main model. Removed from the SystemOne route decision: the router's `model_id` pick, the `ranked_models` expected-utility ranking, `best_value_model` / `auto_model_pick`, the per-turn auto-application in the session, and the headless `--model auto` override. Shim responses carrying those keys are now ignored. Route records and evidence lines carry no model verdict under any mode (regression-tested). `model_selection = "auto"` stays parseable for compatibility but behaves exactly like `pinned`, with a one-time deprecation note in the log. What the decision layer still decides: tier, reasoning effort, loop caps, tool/MCP ranking and pruning, plan ranking, second opinions, and its own D1 tier call.
+
 # Grok Local 0.9.1
 
 - Web search connection fields in Settings: alongside the provider picker, the SearXNG address (`searxng_url`), Tavily API key (`tavily_api_key`), and Brave API key (`brave_api_key`) are now editable text fields in Settings -> Agent. They write the same `[toolset.web_search]` section of config.toml; clearing a field removes the key, and the save toast never echoes API keys.

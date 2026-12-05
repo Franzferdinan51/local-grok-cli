@@ -160,7 +160,7 @@ impl super::SessionActor {
         // it, and thinking never influences model selection.
         let thinking_applied = thinking_mode.resolve(&decision);
         tracing::info!(
-            "systemone: tier={} routed_effort={} thinking={} thinking_mode={} model_selection={} max_turns={} source={} confidence={:.2} model_advisory={} uncertain={} second_opinion={}",
+            "systemone: tier={} routed_effort={} thinking={} thinking_mode={} model_selection={} max_turns={} source={} confidence={:.2} uncertain={} second_opinion={}",
             decision.tier.map(|t| t.as_str()).unwrap_or("fail-open"),
             decision.effort.as_str(),
             thinking_applied.as_str(),
@@ -169,11 +169,6 @@ impl super::SessionActor {
             decision.max_turns,
             decision.source.as_str(),
             decision.confidence.unwrap_or(0.0),
-            if model_selection == ModelSelection::Auto {
-                decision.model_id.as_deref().unwrap_or("-")
-            } else {
-                "-"
-            },
             decision.uncertain.unwrap_or(false),
             decision
                 .second_opinion
@@ -251,64 +246,22 @@ impl super::SessionActor {
             }
         }
 
-        // --- Model selection. `Auto` lets the router's best-value pick (top
-        // of the shim's expected-utility ranking) become the session model —
-        // but only when it resolves against the model catalog. Explicit user
-        // configuration (`Pinned`, a named model) always wins, unknown ids
-        // keep the current model (fail-open), and nothing here ever loads or
-        // unloads a model: it names the model the inference layer routes to,
-        // exactly like a user-typed model id.
-        let mut model_selected: Option<String> = None;
-        if model_selection == ModelSelection::Auto
-            && let Some(pick) = decision.auto_model_pick(model_selection)
-        {
-            match self.models_manager.resolve_model_catalog_key(pick) {
-                Some(catalog_key) => {
-                    if let Some(mut sampling) = self.chat_state_handle.get_sampling_config().await {
-                        // Compare canonical catalog keys so a pick spelled as
-                        // a slug doesn't churn when it's the current model.
-                        let current_key = self
-                            .models_manager
-                            .resolve_model_catalog_key(&sampling.model);
-                        if current_key.as_deref() != Some(catalog_key.as_str()) {
-                            sampling.model = catalog_key.clone();
-                            self.chat_state_handle.update_sampling_config(sampling);
-                            // Sync the per-model session fields the full
-                            // `/model` switch path also updates (backend
-                            // search, compaction policy) from the catalog
-                            // entry — without its heavy machinery (prompt
-                            // relabel, family-switch compaction), which an
-                            // automated per-turn router must not churn.
-                            // Endpoint/auth are local-only and identical
-                            // across ranked picks, so they stay untouched.
-                            self.supports_backend_search.set(
-                                self.models_manager
-                                    .model_supports_backend_search(&catalog_key),
-                            );
-                            self.compactions_remaining.set(
-                                self.models_manager
-                                    .model_compactions_remaining(&catalog_key),
-                            );
-                            self.compaction_at_tokens
-                                .set(self.models_manager.model_compaction_at_tokens(&catalog_key));
-                            tracing::info!("systemone: model selection auto → {}", catalog_key);
-                        }
-                        model_selected = Some(catalog_key);
-                    }
-                }
-                None => {
-                    tracing::debug!(
-                        "systemone: auto pick '{pick}' not in model catalog; keeping current model"
-                    );
-                }
+        // --- Model selection: REMOVED (P0-3, 2026-12-05). The decision
+        // layer never chooses the session model; the user's pinned /
+        // configured model always runs. `ModelSelection::Auto` remains
+        // parseable for config compatibility but behaves exactly like
+        // Pinned, with a one-time deprecation note in the log.
+        if model_selection == ModelSelection::Auto {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static NOTED: AtomicBool = AtomicBool::new(false);
+            if !NOTED.swap(true, Ordering::Relaxed) {
+                tracing::info!(
+                    "systemone: model_selection=auto is deprecated — automatic model selection was removed (P0-3); the pinned model is used"
+                );
             }
         }
-        self.systemone_turn.lock().last_model_advisory = if model_selection == ModelSelection::Auto
-        {
-            decision.model_id.clone()
-        } else {
-            None
-        };
+        let model_selected: Option<String> = None;
+        self.systemone_turn.lock().last_model_advisory = None;
         self.systemone_turn.lock().last_model_selected = model_selected;
 
         // --- Turn budget: the user's explicit max_turns always wins. ---
@@ -338,7 +291,7 @@ impl super::SessionActor {
                 "thinking_mode": thinking_mode.as_str(),
                 "thinking_applied": thinking_applied.as_str(),
                 "model_selection": model_selection.as_str(),
-                "model_advisory": if model_selection == ModelSelection::Auto { decision.model_id.clone() } else { None },
+                "model_advisory": null,
                 "model_selected": self.systemone_turn.lock().last_model_selected.clone(),
                 "max_turns": decision.max_turns,
                 "agentflow_max_turns": agentflow_outcome.max_turns_cap,

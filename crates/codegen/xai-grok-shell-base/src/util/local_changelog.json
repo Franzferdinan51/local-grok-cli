@@ -1,5 +1,10 @@
 [
   {
+    "category": "behavior",
+    "description": "The SystemOne decision layer no longer chooses models at all: the router's model pick and expected-utility model ranking were removed from the route decision, the evidence line, and the route record, in every mode. Automatic model selection (model_selection = \"auto\", --model auto) is deprecated and now behaves exactly like pinned \u2014 the model you set is always the model that runs. The decision layer still decides tier, effort, loop caps, tool ranking, plan ranking, and second opinions.",
+    "breaking_change": true
+  },
+  {
     "category": "features",
     "description": "The web search connection fields are now editable in Settings: SearXNG address, Tavily API key, and Brave API key are type-in fields next to the provider picker (Agent settings), writing the same [toolset.web_search] config section. Clearing a field unsets it.",
     "breaking_change": false

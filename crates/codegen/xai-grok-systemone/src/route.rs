@@ -10,9 +10,10 @@
 //! - Unknown tiers fall back to the high tier's caps (fail-open).
 //! - ANY error/timeout -> fail-open decision from config defaults.
 //!
-//! The `model_id` in the response is the router's model pick: it is recorded
-//! on the decision and applied as the session model only when the user opted
-//! into [`ModelSelection::Auto`]; otherwise it is advisory (see below).
+//! P0-3 (2026-12-05): the decision layer never chooses the main model.
+//! Any `model_id` / `ranked_models` keys in the shim's response are
+//! ignored — the decision surface is tier, effort, caps, tools, plans,
+//! and confidence. The session model is always the user's own setting.
 //!
 //! # Decision surfaces (Phase 3)
 //!
@@ -299,23 +300,6 @@ pub struct RankedTool {
     pub relevance: f64,
 }
 
-/// A model ranked by expected utility (`ranked_models`): top-first.
-///
-/// The top entry is the best-value pick; callers apply it as the session
-/// model only under [`ModelSelection::Auto`] (and only when it resolves
-/// against their model catalog). Nothing in this crate loads, unloads, or
-/// switches models — the crate only names the pick.
-#[derive(Debug, Clone)]
-pub struct RankedModel {
-    /// Model id as known to the registry (no ID is hard-coded here; the
-    /// value is whatever the shim sent).
-    pub model_id: String,
-    pub tier: Option<String>,
-    pub utility: Option<f64>,
-    pub quality: Option<f64>,
-    pub cost: Option<f64>,
-}
-
 /// A decider-backed second opinion on an uncertain route, parsed from the
 /// historical `jeff1_second_opinion` wire key.
 ///
@@ -388,10 +372,6 @@ pub struct RouteDecision {
     pub max_turns: u32,
     pub confidence: Option<f64>,
     pub rationale: Option<String>,
-    /// The router's model pick. Recorded for the evidence line; applied as
-    /// the session model only when the caller drives automatic model
-    /// selection ([`ModelSelection::Auto`]).
-    pub model_id: Option<String>,
     pub task_labels: Vec<String>,
     pub suggested_mcp_servers: Vec<String>,
     pub error: Option<String>,
@@ -408,9 +388,6 @@ pub struct RouteDecision {
     pub tool_scoring: Option<String>,
     /// Shim-ranked tools (`{id, kind, relevance}`), relevance desc.
     pub ranked_tools: Vec<RankedTool>,
-    /// Shim-ranked models (expected-utility order). The top entry drives
-    /// automatic model selection under [`ModelSelection::Auto`].
-    pub ranked_models: Vec<RankedModel>,
     /// Decider-backed second opinion on uncertain routes, parsed from the
     /// historical `jeff1_second_opinion` wire key. `None` on older shims or
     /// certain routes. Advisory only — never changes the routed tier.
@@ -437,7 +414,6 @@ impl RouteDecision {
             max_turns,
             confidence: None,
             rationale: None,
-            model_id: None,
             task_labels: Vec::new(),
             suggested_mcp_servers: Vec::new(),
             error,
@@ -446,7 +422,6 @@ impl RouteDecision {
             calibrated: None,
             tool_scoring: None,
             ranked_tools: Vec::new(),
-            ranked_models: Vec::new(),
             second_opinion: None,
             d1_decision: None,
             calibrated_probabilities: Vec::new(),
@@ -460,30 +435,6 @@ impl RouteDecision {
     /// keyword-based behavior.
     pub fn has_shim_tool_ranking(&self) -> bool {
         self.tool_scoring.as_deref() == Some("full") && !self.ranked_tools.is_empty()
-    }
-
-    /// The shim's best-value model pick (top of `ranked_models`), or `None`
-    /// when the shim sent no ranking. Callers apply it via
-    /// [`Self::auto_model_pick`]; this raw accessor stays for diagnostics.
-    pub fn best_value_model(&self) -> Option<&str> {
-        self.ranked_models.first().map(|m| m.model_id.as_str())
-    }
-
-    /// The model id to actually select for this turn, or `None` to keep the
-    /// current behavior.
-    ///
-    /// Returns the best-value pick only when `selection` is
-    /// [`ModelSelection::Auto`] **and** the shim sent a non-empty ranking.
-    /// `Pinned` (or an absent ranking) yields `None`: explicit user
-    /// configuration always wins, and there is nothing to select from.
-    /// The returned id is whatever the shim sent — the caller must resolve
-    /// it against its own model catalog (unknown ids keep the current
-    /// model; fail-open). No id is ever hard-coded here.
-    pub fn auto_model_pick(&self, selection: ModelSelection) -> Option<&str> {
-        if selection != ModelSelection::Auto {
-            return None;
-        }
-        self.best_value_model()
     }
 
     /// One greppable stderr line proving what routing did. This is the
@@ -521,20 +472,9 @@ impl RouteDecision {
             let short: String = note.chars().take(80).collect();
             parts.push(format!("prune={short}"));
         }
-        // P0-1 (2026-12-01): under Pinned the decision layer must not emit
-        // a model verdict at all -- an advisory naming a different model IS
-        // routing from the user's seat. Model verdicts surface only when
-        // the user opted into ModelSelection::Auto.
-        if model_selection == ModelSelection::Auto {
-            if let Some(model) = &self.model_id {
-                parts.push(format!("model_advisory={model}"));
-            }
-            // Best-value pick from the expected-utility ranking; applied as
-            // the session model only under ModelSelection::Auto.
-            if let Some(top) = self.best_value_model() {
-                parts.push(format!("model_ranking={top}"));
-            }
-        }
+        // P0-3 (2026-12-05): the decision layer emits NO model verdict
+        // under any selection mode -- model choice is the user's alone.
+        let _ = model_selection;
         // Decider-backed second opinion (historical `jeff1_second_opinion`
         // wire name); advisory, never changes the routed tier.
         if let Some(op) = &self.second_opinion {
@@ -732,18 +672,7 @@ fn apply_route_payload(decision: &mut RouteDecision, payload: &serde_json::Value
         .and_then(|r| r.get("rationale"))
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
-    // The router's model pick — recorded for the evidence line; applied as
-    // the session model only when the caller drives automatic selection.
-    decision.model_id = route
-        .and_then(|r| r.get("model_id"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
-        .or_else(|| {
-            payload
-                .get("model")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        });
+    // P0-3: any `model_id` in the response is ignored (see module docs).
     decision.task_labels = route
         .and_then(|r| r.get("task_labels"))
         .and_then(serde_json::Value::as_array)
@@ -792,27 +721,7 @@ fn apply_route_payload(decision: &mut RouteDecision, payload: &serde_json::Value
                 .collect()
         })
         .unwrap_or_default();
-    decision.ranked_models = route
-        .and_then(|r| r.get("ranked_models"))
-        .and_then(serde_json::Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|m| {
-                    let model_id = m.get("model_id")?.as_str()?;
-                    Some(RankedModel {
-                        model_id: model_id.to_string(),
-                        tier: m
-                            .get("tier")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string),
-                        utility: m.get("utility").and_then(serde_json::Value::as_f64),
-                        quality: m.get("quality").and_then(serde_json::Value::as_f64),
-                        cost: m.get("cost").and_then(serde_json::Value::as_f64),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // P0-3: any `ranked_models` in the response is ignored.
     // Decider-backed second opinion on uncertain routes. The wire key is
     // historical (`jeff1_second_opinion`); the value is advisory and never
     // changes the routed tier. User-facing text must call it a "second
@@ -1148,7 +1057,6 @@ mod tests {
         assert_eq!(d.effort, Effort::Low);
         assert_eq!(d.max_turns, u32::MAX);
         assert_eq!(d.confidence, Some(0.9));
-        assert_eq!(d.model_id.as_deref(), Some("d1-3b"));
     }
 
     #[test]
@@ -1170,17 +1078,32 @@ mod tests {
         assert_eq!(d2.max_turns, u32::MAX);
     }
 
+    /// P0-3 regression: model keys in a route payload (route.model_id,
+    /// top-level model, ranked_models) are ignored entirely — the tier
+    /// still parses, and no model name or verdict reaches the evidence
+    /// line under ANY selection mode.
     #[test]
-    fn route_model_id_prefers_route_field() {
+    fn route_model_keys_are_ignored() {
         let mut d = RouteDecision::fail_open(&SystemOneConfig::default(), None);
         let payload = serde_json::json!({
-            "route": {"tier": "balanced", "model_id": "d1-3b"},
-            "model": "other",
+            "route": {
+                "tier": "balanced",
+                "model_id": "router-pick",
+                "ranked_models": [{"model_id": "ranked-pick", "utility": 0.9}],
+            },
+            "model": "other-pick",
         });
         apply_route_payload(&mut d, &payload);
-        assert_eq!(d.model_id.as_deref(), Some("d1-3b"));
         assert_eq!(d.effort, Effort::Medium);
         assert_eq!(d.max_turns, u32::MAX);
+        for sel in [ModelSelection::Auto, ModelSelection::Pinned] {
+            let line = d.evidence_line_with(RouterStatus::AlreadyRunning, d.effort, d.effort, sel);
+            assert!(!line.contains("model_advisory"), "{line}");
+            assert!(!line.contains("model_ranking"), "{line}");
+            assert!(!line.contains("router-pick"), "{line}");
+            assert!(!line.contains("ranked-pick"), "{line}");
+            assert!(!line.contains("other-pick"), "{line}");
+        }
     }
 
     #[test]
@@ -1235,7 +1158,6 @@ mod tests {
     fn thinking_and_model_selection_are_independent() {
         let mut d = RouteDecision::fail_open(&SystemOneConfig::default(), None);
         d.effort = Effort::High;
-        d.model_id = Some("some-model".to_string());
         for mode in [
             ThinkingMode::Auto,
             ThinkingMode::Fixed(Effort::Off),
@@ -1333,10 +1255,8 @@ mod tests {
         assert_eq!(d.calibrated, None);
         assert_eq!(d.tool_scoring, None);
         assert!(d.ranked_tools.is_empty());
-        assert!(d.ranked_models.is_empty());
         assert!(d.calibrated_probabilities.is_empty());
         assert!(!d.has_shim_tool_ranking());
-        assert_eq!(d.best_value_model(), None);
         // Evidence line must not mention surfaces that aren't there.
         let line = d.evidence_line(RouterStatus::AlreadyRunning);
         assert!(!line.contains("uncertain"));
@@ -1364,7 +1284,6 @@ mod tests {
         assert_eq!(d.margin, None);
         assert_eq!(d.tool_scoring, None);
         assert!(d.ranked_tools.is_empty());
-        assert!(d.ranked_models.is_empty());
         assert!(d.calibrated_probabilities.is_empty());
         assert_eq!(d.effort, Effort::High); // fail-open caps
     }
@@ -1402,9 +1321,6 @@ mod tests {
         assert_eq!(d.ranked_tools[0].id, "web-search");
         assert_eq!(d.ranked_tools[0].kind.as_deref(), Some("mcp"));
         assert!((d.ranked_tools[0].relevance - 0.92).abs() < 1e-9);
-        assert_eq!(d.ranked_models.len(), 2);
-        // Advisory: recorded, and visible in diagnostics.
-        assert_eq!(d.best_value_model(), Some("some-cheap-model"));
         // Calibrated probabilities sorted desc.
         assert_eq!(d.calibrated_probabilities[0].0, "balanced");
         assert!((d.calibrated_probabilities[0].1 - 0.55).abs() < 1e-9);
@@ -1414,22 +1330,22 @@ mod tests {
             d.effort,
             ModelSelection::Auto,
         );
-        assert!(line.contains("model_ranking=some-cheap-model"));
         assert!(!line.contains("uncertain=true"));
-        // P0-1 regression: under Pinned (the evidence_line default) no
-        // model verdict may be emitted at all.
+        // P0-3 regression: the payload's ranked_models are ignored and
+        // NO model verdict is emitted under Auto or Pinned.
+        assert!(!line.contains("model_ranking"), "{line}");
+        assert!(!line.contains("model_advisory"), "{line}");
+        assert!(!line.contains("some-cheap-model"), "{line}");
         let pinned_line = d.evidence_line(RouterStatus::AlreadyRunning);
         assert!(!pinned_line.contains("model_ranking"), "{pinned_line}");
         assert!(!pinned_line.contains("model_advisory"), "{pinned_line}");
     }
 
-    /// The ranked-models surface drives model selection only when the user
-    /// opted into [`ModelSelection::Auto`]: parsing records the ranking, and
-    /// [`RouteDecision::auto_model_pick`] yields the best-value pick solely
-    /// for `Auto` (explicit user configuration wins). The thinking
-    /// resolution stays a pure function of thinking mode + decision.
+    /// P0-3: there is no auto selection to drive. A payload carrying a
+    /// full model ranking parses cleanly, the ranking is dropped, and
+    /// thinking resolution stays a pure function of mode + decision.
     #[test]
-    fn ranked_models_drive_auto_selection_only() {
+    fn ranked_models_are_dropped_not_applied() {
         let mut d = RouteDecision::fail_open(&SystemOneConfig::default(), None);
         let payload = serde_json::json!({
             "route": {
@@ -1440,19 +1356,11 @@ mod tests {
             },
         });
         apply_route_payload(&mut d, &payload);
-        assert_eq!(d.best_value_model(), Some("tiny-model"));
-        // Auto: the pick is offered to the caller (which resolves it against
-        // its own model catalog; unknown ids keep the current model).
-        assert_eq!(d.auto_model_pick(ModelSelection::Auto), Some("tiny-model"));
-        // Pinned: explicit user configuration wins — no pick.
-        assert_eq!(d.auto_model_pick(ModelSelection::Pinned), None);
-        // No ranking sent: nothing to pick from, even under Auto.
-        let empty = RouteDecision::fail_open(&SystemOneConfig::default(), None);
-        assert_eq!(empty.auto_model_pick(ModelSelection::Auto), None);
-        // The session's thinking resolution is untouched by the ranking:
-        // resolution is a pure function of thinking mode + decision.
+        assert_eq!(d.tier, Some(Tier::Heavy));
         assert_eq!(ThinkingMode::Auto.resolve(&d), d.effort);
         assert_eq!(ModelSelection::default(), ModelSelection::Pinned);
+        // Auto remains parseable (config compat) but is inert.
+        assert_eq!(ModelSelection::parse("auto"), Some(ModelSelection::Auto));
     }
 
     /// The D1 decision model's own call is parsed from the `d1_decision`

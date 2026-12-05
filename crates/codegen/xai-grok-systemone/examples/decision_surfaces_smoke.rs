@@ -115,14 +115,10 @@ async fn main() {
     } else {
         println!("  NOTE: shim has no tool ranking (older shim?) — old behavior expected");
     }
-    if let Some(top) = decision.best_value_model() {
-        check(
-            true,
-            &format!("ranked_models advisory present: best value = {top}"),
-        );
-    } else {
-        println!("  NOTE: shim sent no ranked_models");
-    }
+    // P0-3: ranked_models from the shim are ignored by design.
+    println!(
+        "  NOTE: model selection is pinned by design (P0-3); any ranked_models the shim sent were ignored"
+    );
     let (suggestions, allow) = suggest_and_maybe_prune(task, &mut decision, &cfg);
     println!("  suggestions: {}", suggestion_detail(&suggestions));
     println!("  prune allowlist: {allow:?}");
