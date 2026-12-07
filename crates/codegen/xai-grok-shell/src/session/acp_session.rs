@@ -96,6 +96,8 @@ mod agentflow_turn;
 pub(crate) use agentflow_turn::{AgentFlowBudgetFired, AgentFlowBudgetKind, AgentFlowTurnState};
 #[path = "acp_session_impl/goal.rs"]
 mod goal;
+#[path = "acp_session_impl/meter.rs"]
+mod meter;
 #[path = "acp_session_impl/named_workflow_args.rs"]
 mod named_workflow_args;
 #[path = "acp_session_impl/systemone_turn.rs"]

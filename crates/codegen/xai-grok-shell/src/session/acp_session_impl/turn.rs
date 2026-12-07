@@ -584,6 +584,7 @@ impl SessionActor {
         // the turn runs so effort + turn budget apply to this task.
         if policy.authority.is_human_intent() {
             self.maybe_route_systemone_turn(&prompt_blocks).await;
+            self.maybe_push_model_meter().await;
         }
         let prompt_mode =
             self.resolve_turn_prompt_mode(input_origin.as_prompt_origin(), prompt_mode);
