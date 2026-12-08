@@ -15,7 +15,7 @@ agent. It runs as a full-screen TUI that understands your codebase, edits files,
 executes shell commands, searches the web via a local SearxNG instance, and
 manages long-running tasks — without requiring xAI servers at startup.
 
-[Installing the released binary](#installing-the-released-binary) ·
+[Installing](#installing) ·
 [Building from source](#building-from-source) ·
 [Documentation](#documentation) ·
 [Repository layout](#repository-layout) ·
@@ -142,18 +142,20 @@ requirements — Rust, DotSlash, protoc — are in the next section.)
   Linux x86_64, macOS on Apple Silicon, Windows x86_64. There are no
   official builds for Intel macOS, ARM Windows, ARM Linux, or 32-bit.
 - **Disk** — ~250 MB for the binary (release assets measure 155–230 MB
-  by platform), plus ~1 GB for the built-in SystemOne decision layer
-  (torch ~0.6 GB, GLiClass edge checkpoint 256 MB — both measured),
+  by platform), plus ~1 GB if you install the SystemOne shim's
+  optional local engine (torch ~0.6 GB, GLiClass edge checkpoint
+  256 MB — both measured; the slim shim install is numpy-only and
+  needs neither),
   plus ~15 GB if you enable the Jeff-1 second head (its model weights
-  in the HuggingFace cache — measured; skip with `SYSTEMONE_JEFF1=0`).
+  in the HuggingFace cache — measured; it is off by default and
+  enabled with `SYSTEMONE_JEFF1=1`).
 - **Inference (the real requirement)** — grok-local needs somewhere to
   run models: LM Studio locally (OpenAI-compatible,
   `http://localhost:1234` by default) or an API key for a hosted
   provider. Model requirements are the *model's*, not the tool's: a
   35B-class local model wants tens of GB of RAM/VRAM — check the model
-  card / LM Studio for the specific model before loading it. Reference
-  setup: Windows 11 PC with 64 GB RAM serving models through LM Studio;
-  Mac mini (M4 Pro, 24 GB) reaching them over LM Link.
+  card / LM Studio for the specific model before loading it. The
+  tool itself is light — the model is what sizes the machine.
 - **SystemOne decisions (on by default)** — the decision layer is a
   Python shim, so it needs Python >= 3.10 (per the shim's
   `requires-python`). grok-local looks for `python3.11` by default;
@@ -162,11 +164,11 @@ requirements — Rust, DotSlash, protoc — are in the next section.)
   (`python -m systemone.shim`) or keep it running; grok-local probes
   port `:8765` either way and works fail-open without it. Kill
   switches: `GROK_LOCAL_SYSTEMONE=0` (decisions off),
-  `SYSTEMONE_JEFF1=0` (GLiClass only, no Jeff-1 second head).
+  `SYSTEMONE_JEFF1=1` (enable the optional Jeff-1 second head — off by default).
 
 **First run:** `grok-local onboard` walks through a requirements check,
-inference setup (detects LM Studio on `:1234`), and SystemOne routing
-options, writing `~/.grok-local/config.toml`. It also runs automatically
+inference setup (detects LM Studio on `:1234`), and SystemOne
+decision-layer options, writing `~/.grok-local/config.toml`. It also runs automatically
 the first time you launch grok-local interactively with no config file
 (skip with `--skip-onboarding`, `GROK_LOCAL_SKIP_ONBOARDING=1`, or
 `GROK_LOCAL_ONBOARDING=0`). Non-interactive runs accept defaults via
@@ -176,7 +178,7 @@ the SystemOne shim base URL (default `http://127.0.0.1:8765`), probes its
 `~/.grok-local/config.toml` `[systemone]` `urls` — the same setting the
 runtime reads, so a custom URL (local or remote) is honored everywhere.
 If the shim is unreachable the wizard says so plainly and continues in
-degraded mode (routing off, everything else working); for a remote URL it
+degraded mode (decisions off, everything else working); for a remote URL it
 never offers to start a local shim. Shim health is re-checked on every
 launch, not just during onboarding.
 
@@ -225,8 +227,11 @@ used at startup; xAI browser login is skipped. See the
 
 ## Documentation
 
-Full online documentation is available at
-[docs.x.ai/build/overview](https://docs.x.ai/build/overview).
+Upstream Grok Build's online documentation is at
+[docs.x.ai/build/overview](https://docs.x.ai/build/overview) — it covers
+the base product. Where this fork differs (offline-first operation, LM
+Studio inference, the SystemOne decision layer), this README and the
+in-tree user guide below are the accurate reference.
 
 The user guide ships with the pager crate:
 [`crates/codegen/xai-grok-pager/docs/user-guide/`](crates/codegen/xai-grok-pager/docs/user-guide/)
@@ -237,16 +242,16 @@ MCP servers, skills, plugins, hooks, headless mode, sandboxing, and more.
 
 SystemOne is a **decision layer**, not a cost router: every task runs See >
 Decide > Act, and the local SystemOne shim (`http://127.0.0.1:8765`)
-makes the decisions with the D1 decision models (`d1-3b` /
-`d1-omni-600m`, served by LM Studio) reviewing a calibrated hybrid
-(deterministic rules + `knowledgator/gliclass-edge-v3.0`, which remains
-the fail-open fallback), with calibrated probabilities and honest
-uncertainty. It never chooses the main model:
+makes the decisions. Typed decisions are answered by the D1
+decision models served by LM Studio (**`d1-2b`** primary,
+**`d1-omni-2b`** fast tier), with the local GLiClass engine
+(`knowledgator/gliclass-edge-v3.0`) as the fail-open fallback —
+calibrated probabilities and honest uncertainty throughout. It never chooses the main model:
 the model you set is the model that runs, in every mode (since 0.10.0). The client is the embedded
 `xai-grok-systemone` Rust crate, compiled into this binary — no external
 adapter to wire, no config entries to add, no shim to launch by hand. If the
-shim is not running, the binary starts the installed shim itself (detached;
-the model is already in the HuggingFace cache, so cold start is seconds).
+shim is not running, the binary starts the installed shim itself (detached,
+so a session never waits on it).
 
 What SystemOne decides for every task (headless `--single` prompts and
 interactive/ACP per-turn prompts alike):
@@ -351,14 +356,15 @@ release dir first, plus `CLEF_MODEL_ID` (default
 
 ### Decision engine (SystemOne)
 
-The decision engine behind the routing is **SystemOne**: a **Jev-style**
-typed-decision layer over local GLiClass checkpoints — the "tiny decides,
-big works" split. A small classifier answers in ~100 ms with *scored*
-decisions: per-tier probabilities, top-1/top-2 margins, and an uncertainty
-flag. The scores are calibrated (temperature/Platt fitting), then drive
-tier, effort, tool/MCP relevance ranking,
-and `rank-plans` plan ranking. Advisory-only, fail-open: a down or slow
-shim changes nothing about the session. The engine lives in the Python
+The decision engine behind the shim is **SystemOne**: a **Jev-style**
+typed-decision layer — the "tiny decides, big works" split. The D1
+models answer in a single readout with *scored* decisions: per-tier
+probabilities, top-1/top-2 margins, and an uncertainty flag; the local
+GLiClass checkpoints answer the same way when D1 is unreachable. The
+scores are calibrated (temperature/Platt fitting), then drive tier,
+effort, tool/MCP relevance ranking, and `rank-plans` plan ranking.
+Advisory-only, fail-open: a down or slow shim changes nothing about
+the session. The engine lives in the Python
 shim (`python -m systemone.shim`, `http://127.0.0.1:8765`) that this binary
 auto-starts.
 
@@ -368,12 +374,13 @@ Apache 2.0) — an open-weight model (LoRA on
 [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507))
 trained for Jev-compatible typed decisions (`choice`, `score`, `noul`);
 published model-card metrics: accuracy 0.8183, macro-F1 0.7789, Brier
-0.2839, ECE 0.0807. `rank-plans` blends Jeff-1's P(plan succeeds | task)
-50/50 with the GLiClass score, and *uncertain* routes record an advisory
-`jeff1_second_opinion` — the routed tier is never changed by it. Certain
-routes never touch Jeff-1 (trivial tasks stay on the fast path). It runs
-as a sidecar process (`:8079`), on by default (`SYSTEMONE_JEFF1=0` runs
-GLiClass-only), and fails open to GLiClass-only when down or slow. It
+0.2839, ECE 0.0807. When enabled, `rank-plans` blends Jeff-1's
+P(plan succeeds | task) 50/50 with the primary score, and *uncertain*
+routes record an advisory `jeff1_second_opinion` — the routed tier is
+never changed by it. Certain routes never touch Jeff-1 (trivial tasks
+stay on the fast path). It runs as a sidecar process (`:8079`) and is
+**off by default** — enable it with `SYSTEMONE_JEFF1=1`; it fails open
+when down or slow. It
 never loads, unloads, switches, or competes with your loaded model — it
 runs beside the session, never on the model's serving path.
 
