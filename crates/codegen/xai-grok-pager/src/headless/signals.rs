@@ -3,6 +3,7 @@
 
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use tokio::sync::{Notify, oneshot};
@@ -140,14 +141,38 @@ async fn spawn_watcher<S: SignalSource + 'static>(
     claimed.await.map_err(io::Error::other)?
 }
 
-/// A parked signal leaves the turn to finish its cleanup however long it takes, since a second
-/// signal or the sender's SIGKILL is the hard stop; only a signal that is not parked exits at once.
+/// How long a parked signal waits for the turn's cleanup before the watcher
+/// exits with the parked code anyway. A wedged turn (a backend stream that
+/// went silent mid-response, with the sampler's idle timeout still minutes
+/// away) can otherwise hold the process far past the sender's patience:
+/// `timeout(1)` without `-k` sends one SIGTERM and no SIGKILL, so the run
+/// looked deaf to its stop signal and had to be killed by hand
+/// (2026-12-08, plugin review run). A second signal still ends the wait
+/// at once; only a signal that is not parked exits immediately.
+const PARKED_SIGNAL_GRACE: Duration = Duration::from_secs(10);
+
 async fn forced_exit_code(signals: &mut impl SignalSource, handoff: &SignalHandoff) -> i32 {
+    forced_exit_code_with_grace(signals, handoff, PARKED_SIGNAL_GRACE).await
+}
+
+async fn forced_exit_code_with_grace(
+    signals: &mut impl SignalSource,
+    handoff: &SignalHandoff,
+    grace: Duration,
+) -> i32 {
     loop {
         let code = signals.next_code().await;
         match route_signal(handoff, code) {
             SignalRoute::Exit => return code,
-            SignalRoute::Pending => {}
+            SignalRoute::Pending => {
+                tokio::select! {
+                    second = signals.next_code() => {
+                        route_signal(handoff, second);
+                        return second;
+                    }
+                    () = tokio::time::sleep(grace) => return code,
+                }
+            }
         }
     }
 }

@@ -44,17 +44,27 @@ fn deferred_turn_wakes_only_once_a_signal_is_parked() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn parked_signal_waits_for_the_turn_and_a_second_signal_exits_at_once() {
+async fn parked_signal_exits_with_its_code_once_the_grace_expires() {
     let signals = uninstalled_signals();
     let _deferred_exit = signals.defer_exit();
     let (sender, mut received) = mpsc::unbounded_channel();
-    let mut forced = pin!(forced_exit_code(&mut received, &signals.handoff));
+    let forced = pin!(forced_exit_code(&mut received, &signals.handoff));
 
     sender.send(143).expect("the receiver is alive");
-    let during_turn_cleanup =
-        tokio::time::timeout(Duration::from_secs(24 * 60 * 60), forced.as_mut()).await;
-    assert_eq!(None, during_turn_cleanup.ok());
+    // Paused time auto-advances to the grace timer, so the wait ends with
+    // the parked code instead of hanging until a second signal or SIGKILL.
+    let after_grace = tokio::time::timeout(Duration::from_secs(24 * 60 * 60), forced).await;
+    assert_eq!(Some(143), after_grace.ok());
+}
 
+#[tokio::test(start_paused = true)]
+async fn second_signal_during_the_grace_exits_at_once() {
+    let signals = uninstalled_signals();
+    let _deferred_exit = signals.defer_exit();
+    let (sender, mut received) = mpsc::unbounded_channel();
+    let forced = pin!(forced_exit_code(&mut received, &signals.handoff));
+
+    sender.send(143).expect("the receiver is alive");
     sender.send(130).expect("the receiver is alive");
     let after_second_signal = tokio::time::timeout(Duration::from_secs(1), forced).await;
     assert_eq!(Some(130), after_second_signal.ok());
