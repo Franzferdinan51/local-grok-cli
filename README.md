@@ -141,8 +141,8 @@ requirements — Rust, DotSlash, protoc — are in the next section.)
 - **OS / CPU** — 64-bit only, and only the platforms CI ships:
   Linux x86_64, macOS on Apple Silicon, Windows x86_64. There are no
   official builds for Intel macOS, ARM Windows, ARM Linux, or 32-bit.
-- **Disk** — ~250 MB for the binary (release assets measure 155–230 MB
-  by platform), plus ~1 GB if you install the SystemOne shim's
+- **Disk** — ~230 MB for the binary (the v0.11.0 release assets
+  measure 153–226 MB by platform), plus ~1 GB if you install the SystemOne shim's
   optional local engine (torch ~0.6 GB, GLiClass edge checkpoint
   256 MB — both measured; the slim shim install is numpy-only and
   needs neither),
@@ -258,7 +258,7 @@ interactive/ACP per-turn prompts alike):
 
 | Decision | Endpoint | How grok-local uses it |
 |---|---|---|
-| Effort tier + turn budget | `route` | reasoning effort + session turn cap per task |
+| Effort tier | `route` | reasoning effort per task (no turn cap by default — see below) |
 | Tool shortlist | `route` (`ranked_tools`) | shim-ranked ids are keep-signals; uncertain routes force the full list ("no tool pruning") |
 | Which plan to run | `rank-plans` | plan-then-execute gate ranks candidate plans |
 | Typed questions | `decide` | `grok-local decide` (`choice`/`noul`/`score`) |
@@ -272,30 +272,27 @@ Two independent selectors, settable per session or per CLI invocation:
 | Model | a pinned model id (`auto` is accepted for compatibility but deprecated — it behaves exactly as pinned and never switches the model) | pinned |
 | Thinking | `off` / `low` / `medium` / `high` / `xhigh` / `ultra` / `auto` | `auto` |
 
-The decided tier maps to a reasoning effort and loop cap. Caps are
-deliberately roomy — agentic loops burn a turn per tool round-trip, so
-tight caps abort long tasks:
+The decided tier maps to a reasoning effort — not to a loop cap.
+Turn limits were removed in October 2026, after they kept killing
+long-running goals: the canonical caps are effectively unlimited at
+every tier, and the per-tier agent-flow policies default to 100,000
+steps / 100,000 tool calls, numbers no real session reaches. What
+the tier still shapes is behavior — whether subagents may spawn
+(never at low, conservatively at medium/high, in parallel at
+xhigh/ultra), read breadth, verification passes, and compaction
+aggressiveness.
 
-| Effort | Session turns | Agent steps / tool calls |
-|---|---|---|
-| off | 12 | — |
-| low | 25 | 60 / 150 |
-| medium | 50 | 120 / 300 |
-| high | 100 | 250 / 600 |
-| xhigh | 200 | 500 / 1200 |
-| ultra | 400 | 1000 / 2500 |
-
-Subagents get 8–64 turns by tier. Every budget stays overridable:
-`--max-turns` / `--reasoning-effort` on the CLI,
+Real caps remain available when you want them: `--max-turns` /
+`--reasoning-effort` on the CLI,
 `GROK_LOCAL_EFFORT_<TIER>_MAX_STEPS` /
 `GROK_LOCAL_EFFORT_<TIER>_MAX_TOOL_CALLS` env, or the
 `[agent_flow.effort.<tier>]` config table.
 
-Headless: the decided effort/cap apply only when `--reasoning-effort` /
-`--max-turns` were not passed explicitly. Interactive: the decided effort
-auto-tunes each turn unless you explicitly set one (then the decider
-stands down — explicit wins); the decided turn cap applies unless
-`--max-turns` was passed. Under `thinking=auto` the decider picks the
+Headless: the decided effort applies only when `--reasoning-effort`
+was not passed explicitly. Interactive: the decided effort auto-tunes
+each turn unless you explicitly set one (then the decider stands
+down — explicit wins). An explicit `--max-turns` is honored in both
+modes; nothing else imposes one. Under `thinking=auto` the decider picks the
 effort per task and may reach `xhigh`/`ultra` for heavy work; a pinned
 level (`/thinking high`, `--thinking low`) applies instead. The model is never the decider's to change: `model_selection` is
 pinned, route records carry no model verdict under any mode, and shim
