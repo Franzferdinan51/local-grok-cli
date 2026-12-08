@@ -1,3 +1,7 @@
+# Grok Local 0.11.1
+
+- Headless (-p) runs now honor a stop signal even when a turn is wedged: a signal that arrives mid-turn parks for the turn's cleanup, but only for a bounded 10-second grace -- a second signal or the grace expiring exits with the signal's code. Previously the park was unbounded, so a run stuck on a silent backend stream (idle timeout still minutes away) ignored a harness timeout's single SIGTERM and had to be SIGKILLed by hand.
+
 # Grok Local 0.11.0
 
 - FreeHand port: the model-facing context meter. Once per turn the model receives a one-line system reminder with its own context usage after the last turn — tokens used, context window, percent full, and compaction count when the harness has compacted — fed by the session signals snapshot (the same numbers behind the pager's context display). Skipped until a real usage report exists and in subagent sessions. Purpose: a model that can see its context pressure can manage it, instead of being compacted blind.
