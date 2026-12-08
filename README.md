@@ -117,6 +117,12 @@ with `--persist` — a launchd agent serving `http://127.0.0.1:8888`,
 exactly what the `web_search` tool expects. Override locations with
 `SEARXNG_SRC` / `SEARXNG_VENV` / `SEARXNG_SETTINGS`.
 
+SearXNG is the default provider, not the only one: the `web_search`
+tool can also run through Tavily or Brave when you have an API key.
+Pick the provider (and enter its key) in Settings, or set
+`[toolset.web_search]` in `~/.grok-local/config.toml` (`provider`,
+`searxng_url`, `tavily_api_key`, `brave_api_key`).
+
 On Windows PowerShell, install the built binary and add the user bin directory
 to `PATH` with:
 
@@ -235,8 +241,8 @@ makes the decisions with the D1 decision models (`d1-3b` /
 `d1-omni-600m`, served by LM Studio) reviewing a calibrated hybrid
 (deterministic rules + `knowledgator/gliclass-edge-v3.0`, which remains
 the fail-open fallback), with calibrated probabilities and honest
-uncertainty. Cost/quality routing is one
-facet of `route`, which is one facet of deciding. The client is the embedded
+uncertainty. It never chooses the main model:
+the model you set is the model that runs, in every mode (since 0.10.0). The client is the embedded
 `xai-grok-systemone` Rust crate, compiled into this binary — no external
 adapter to wire, no config entries to add, no shim to launch by hand. If the
 shim is not running, the binary starts the installed shim itself (detached;
@@ -248,7 +254,6 @@ interactive/ACP per-turn prompts alike):
 | Decision | Endpoint | How grok-local uses it |
 |---|---|---|
 | Effort tier + turn budget | `route` | reasoning effort + session turn cap per task |
-| Model | `route` (`ranked_models`) | best-value pick becomes the session model under `model=auto` (catalog-resolved, fail-open; `SYSTEMONE_PREFER_MODELS=id,…` on the shim sorts your ids first) |
 | Tool shortlist | `route` (`ranked_tools`) | shim-ranked ids are keep-signals; uncertain routes force the full list ("no tool pruning") |
 | Which plan to run | `rank-plans` | plan-then-execute gate ranks candidate plans |
 | Typed questions | `decide` | `grok-local decide` (`choice`/`noul`/`score`) |
@@ -259,7 +264,7 @@ Two independent selectors, settable per session or per CLI invocation:
 
 | Selector | Choices | Default |
 |---|---|---|
-| Model | `auto` or a pinned model | pinned |
+| Model | a pinned model id (`auto` is accepted for compatibility but deprecated — it behaves exactly as pinned and never switches the model) | pinned |
 | Thinking | `off` / `low` / `medium` / `high` / `xhigh` / `ultra` / `auto` | `auto` |
 
 The decided tier maps to a reasoning effort and loop cap. Caps are
@@ -287,17 +292,18 @@ auto-tunes each turn unless you explicitly set one (then the decider
 stands down — explicit wins); the decided turn cap applies unless
 `--max-turns` was passed. Under `thinking=auto` the decider picks the
 effort per task and may reach `xhigh`/`ultra` for heavy work; a pinned
-level (`/thinking high`, `--thinking low`) applies instead. Under
-`model=auto` (`/model auto`, `--model auto`) the best-value pick from the
-shim's expected-utility ranking **becomes the session model** — but only
-when it resolves against the model catalog; unknown ids keep the current
-model (fail-open). This names the model the inference layer routes to,
-exactly like a user-typed model id: nothing is ever loaded or unloaded.
+level (`/thinking high`, `--thinking low`) applies instead. The model is never the decider's to change: `model_selection` is
+pinned, route records carry no model verdict under any mode, and shim
+responses that still carry model picks or rankings are ignored.
+`model=auto` (`/model auto`, `--model auto`) remains parseable for
+compatibility but is deprecated and behaves exactly like pinned — the
+configured model runs, with a one-time deprecation note in the log.
+Nothing in the decision layer ever loads or unloads a model either.
 
 Uncertain routes are first-class: the decider bumps effort one level,
 records a second opinion (agree/disagree + tier), and skips tool scoring —
 grok-local honors all three (effort applies, pruning stands down, `/systemone`
-shows the `UNCERTAIN` marker with the second opinion and model ranking).
+shows the `UNCERTAIN` marker with the second opinion).
 
 Fail-open always: a shim outage or error leaves the session exactly as if
 deciding did not exist. One greppable `systemone: …` line on stderr proves
@@ -321,7 +327,7 @@ Kill-switches (env wins over `~/.grok-local/config.toml` `[systemone]`):
 
 The selectors are also settable via env: `GROK_LOCAL_SYSTEMONE_THINKING`
 (`off|low|medium|high|xhigh|ultra|auto`) and
-`GROK_LOCAL_SYSTEMONE_MODEL_SELECTION` (`auto|pinned`) — env wins over the
+`GROK_LOCAL_SYSTEMONE_MODEL_SELECTION` (`auto|pinned`; `auto` is deprecated and behaves as `pinned`) — env wins over the
 config file, same precedence as the kill-switches above.
 `GROK_LOCAL_SYSTEMONE_COST_BIAS` (`economy|balanced|quality`, or the
 `cost_bias` config key) steers the router toward cheaper or stronger tiers;
@@ -350,7 +356,7 @@ typed-decision layer over local GLiClass checkpoints — the "tiny decides,
 big works" split. A small classifier answers in ~100 ms with *scored*
 decisions: per-tier probabilities, top-1/top-2 margins, and an uncertainty
 flag. The scores are calibrated (temperature/Platt fitting), then drive
-tier, effort, expected-utility model ranking, tool/MCP relevance ranking,
+tier, effort, tool/MCP relevance ranking,
 and `rank-plans` plan ranking. Advisory-only, fail-open: a down or slow
 shim changes nothing about the session. The engine lives in the Python
 shim (`python -m systemone.shim`, `http://127.0.0.1:8765`) that this binary
@@ -369,10 +375,11 @@ routes never touch Jeff-1 (trivial tasks stay on the fast path). It runs
 as a sidecar process (`:8079`), on by default (`SYSTEMONE_JEFF1=0` runs
 GLiClass-only), and fails open to GLiClass-only when down or slow. It
 never loads, unloads, switches, or competes with your loaded model — it
-lives on the Mac mini, never on the inference host.
+runs beside the session, never on the model's serving path.
 
 `ranked_tools` from the shim drives MCP/server suggestions (shim-ranked
-provenance); `ranked_models` is advisory-only.
+provenance). There is no `ranked_models`: the shim no longer emits one,
+and the client drops the key if an older shim still sends it.
 
 ### `grok-local decide`
 
@@ -395,6 +402,27 @@ non-zero exit (the configured shim endpoint is named in the error, so a
 custom remote URL is reported as-is). Confidence/temperature conventions are
 adapted from [Mapika/decider](https://github.com/Mapika/decider)
 (Apache 2.0).
+
+## Context meter
+
+Once per turn, the model sees its own meter. Before the sampler runs,
+the previous turn's real context usage — tokens used, the context
+window, the percent full, and how many times the harness has
+compacted the session — is pushed into the conversation as a short
+system reminder, e.g. `Context meter: 41203 of 128000 tokens used
+(32% of the context window) after the last turn.` The numbers come
+from the same session-signals snapshot behind the pager's context
+display; the line is skipped on the first turn (no usage report yet)
+and in subagent sessions. A model that can see its own context
+pressure can pace itself, summarize early, or ask for a trim instead
+of being compacted blind.
+
+> **Credit:** the model-facing meter is adapted from
+> [microsoft/FreeHand](https://github.com/microsoft/FreeHand)
+> (MIT License, Copyright (c) Microsoft Corporation), whose harness
+> shows the model its own per-turn meter for the same reason. The
+> implementation here is original to this fork; the design is theirs,
+> and it is a good one.
 
 ## Repository layout
 
