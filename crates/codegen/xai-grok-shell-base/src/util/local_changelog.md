@@ -1,3 +1,7 @@
+# Grok Local 0.11.0
+
+- FreeHand port: the model-facing context meter. Once per turn the model receives a one-line system reminder with its own context usage after the last turn — tokens used, context window, percent full, and compaction count when the harness has compacted — fed by the session signals snapshot (the same numbers behind the pager's context display). Skipped until a real usage report exists and in subagent sessions. Purpose: a model that can see its context pressure can manage it, instead of being compacted blind.
+
 # Grok Local 0.10.0
 
 - P0-3: the decision layer never chooses the main model. Removed from the SystemOne route decision: the router's `model_id` pick, the `ranked_models` expected-utility ranking, `best_value_model` / `auto_model_pick`, the per-turn auto-application in the session, and the headless `--model auto` override. Shim responses carrying those keys are now ignored. Route records and evidence lines carry no model verdict under any mode (regression-tested). `model_selection = "auto"` stays parseable for compatibility but behaves exactly like `pinned`, with a one-time deprecation note in the log. What the decision layer still decides: tier, reasoning effort, loop caps, tool/MCP ranking and pruning, plan ranking, second opinions, and its own D1 tier call.

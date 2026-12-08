@@ -1,5 +1,10 @@
 [
   {
+    "category": "feature",
+    "description": "The model can now see its own context meter: once per turn, before the sampler runs, the previous turn's real context usage (tokens used, window size, percent full, and the session's compaction count) is pushed to the model as a short system reminder, so it can pace itself, summarize early, or ask for a trim before the harness has to compact for it. Adapted from microsoft/FreeHand (MIT). The numbers come from the same session signals the pager's context display uses; the line is skipped on the first turn and for subagent sessions.",
+    "breaking_change": false
+  },
+  {
     "category": "behavior",
     "description": "The SystemOne decision layer no longer chooses models at all: the router's model pick and expected-utility model ranking were removed from the route decision, the evidence line, and the route record, in every mode. Automatic model selection (model_selection = \"auto\", --model auto) is deprecated and now behaves exactly like pinned \u2014 the model you set is always the model that runs. The decision layer still decides tier, effort, loop caps, tool ranking, plan ranking, and second opinions.",
     "breaking_change": true
