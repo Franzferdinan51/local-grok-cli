@@ -89,6 +89,30 @@ async fn signal_exits_while_the_run_blocks_its_only_worker() {
     assert_eq!(Ok(143), exit_code.recv_timeout(Duration::from_secs(5)));
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn parked_signal_exits_through_the_real_watcher_after_the_grace() {
+    let signals = uninstalled_signals();
+    let _deferred_exit = signals.defer_exit();
+    let (sender, received) = mpsc::unbounded_channel();
+    let (exited, exit_code) = std::sync::mpsc::channel();
+    spawn_watcher(
+        move || received,
+        Arc::clone(&signals.handoff),
+        move |code| {
+            exited.send(code).expect("the test waits for the exit");
+        },
+    )
+    .await
+    .expect("the watcher starts");
+
+    sender.send(143).expect("the watcher is listening");
+
+    // Real thread, real timers, the production 10s grace: a watcher
+    // runtime built without timers panics on the grace sleep instead
+    // (that is how 0.11.1 failed its first live stop signal).
+    assert_eq!(Ok(143), exit_code.recv_timeout(Duration::from_secs(20)));
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn install_claims_every_mapped_signal() {

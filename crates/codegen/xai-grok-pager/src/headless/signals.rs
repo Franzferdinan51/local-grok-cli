@@ -122,7 +122,7 @@ async fn spawn_watcher<S: SignalSource + 'static>(
         .name("grok-headless-signals".into())
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_io()
+                .enable_all()
                 .build()
             {
                 Ok(runtime) => runtime,

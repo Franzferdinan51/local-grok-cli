@@ -1,3 +1,7 @@
+# Grok Local 0.11.2
+
+- Fixes 0.11.1's parked-signal grace panicking on its first real stop signal: the headless signal watcher's Tokio runtime was built with timers disabled, and the new 10-second grace sleep is the first timer that runtime ever used, so a mid-turn SIGTERM aborted the process instead of exiting gracefully. Caught by the live SIGTERM proof of the 0.11.1 build; the watcher runtime now enables timers, with a regression test that drives a parked signal through the real watcher thread.
+
 # Grok Local 0.11.1
 
 - Headless (-p) runs now honor a stop signal even when a turn is wedged: a signal that arrives mid-turn parks for the turn's cleanup, but only for a bounded 10-second grace -- a second signal or the grace expiring exits with the signal's code. Previously the park was unbounded, so a run stuck on a silent backend stream (idle timeout still minutes away) ignored a harness timeout's single SIGTERM and had to be SIGKILLed by hand.
