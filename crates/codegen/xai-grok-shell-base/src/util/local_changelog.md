@@ -1,3 +1,7 @@
+# Grok Local 0.11.4
+
+- Sessions on LM Studio models now use the context length the model is actually loaded at, not the catalog maximum. LM Studio reports both (a Qwen4 build catalogued at 1,048,576 was loaded at 128,000); grok-local read only the maximum, so the header percentage, the auto-compact threshold, and output budgeting all ran against a window eight times the real one — long sessions truncated at a displayed ~12% full, and one compaction fired at a displayed 7% that was really 59%. Discovery now reads loaded_context_length and the effective window follows it whenever the model is loaded; not-loaded models keep the catalog maximum.
+
 # Grok Local 0.11.3
 
 - Fixes the Settings decision-model picker listing chat models instead of the D1 family: LM Studio tags decision models with a dedicated type that the chat catalog deliberately filters out, so the picker (which read the chat catalog) never showed d1-2b, d1-omni-2b, d1-3b, or d1-omni-600m, and its save check would have rejected them anyway. Discovery now collects decision models alongside the catalog, they travel on the session model state's meta, and the picker resolves and saves against its own decision-only list. The chat model picker is unchanged.

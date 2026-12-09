@@ -20,8 +20,28 @@ pub(crate) struct DiscoveredModel {
     pub id: String,
     pub loaded: bool,
     pub max_context_length: Option<u64>,
+    /// LM Studio `loaded_context_length`: the context the running instance
+    /// actually serves at. Present on the v0 payload alongside the max.
+    pub loaded_context_length: Option<u64>,
     /// LM Studio `type`: `llm`, `vlm`, `embeddings`, …
     pub kind: String,
+}
+
+impl DiscoveredModel {
+    /// The window a session on this model really has. When LM Studio has
+    /// the model loaded, its loaded length is the truth — the catalog max
+    /// is only what the weights could do, and running the header %,
+    /// auto-compact gate, and output budget against the max made a
+    /// 128k-loaded model look like a 1M window (sessions truncated at a
+    /// displayed ~12% and compaction fired at a displayed 7%).
+    pub(crate) fn effective_context_length(&self) -> Option<u64> {
+        if self.loaded {
+            if let Some(loaded) = self.loaded_context_length.filter(|n| *n > 0) {
+                return Some(loaded);
+            }
+        }
+        self.max_context_length
+    }
 }
 
 fn is_chat_model(kind: &str, id: &str) -> bool {
@@ -121,10 +141,15 @@ fn parse_data_array(body: &serde_json::Value, v0: bool) -> Vec<DiscoveredModel> 
             .get("max_context_length")
             .or_else(|| obj.get("maxContextLength"))
             .and_then(|v| v.as_u64());
+        let loaded_context_length = obj
+            .get("loaded_context_length")
+            .or_else(|| obj.get("loadedContextLength"))
+            .and_then(|v| v.as_u64());
         out.push(DiscoveredModel {
             id,
             loaded,
             max_context_length,
+            loaded_context_length,
             kind,
         });
     }
@@ -176,6 +201,7 @@ pub(crate) fn entry_for_id(id: &str, inference_base: &str) -> ModelEntry {
             id: id.to_string(),
             loaded: false,
             max_context_length: None,
+            loaded_context_length: None,
             kind: "llm".to_string(),
         },
         inference_base,
@@ -196,7 +222,7 @@ fn entry_for_discovered(
     info.supports_backend_search = false;
     info.supports_reasoning_effort = true;
     info.reasoning_efforts = local_reasoning_effort_options();
-    if let Some(cw) = model.max_context_length.and_then(NonZeroU64::new) {
+    if let Some(cw) = model.effective_context_length().and_then(NonZeroU64::new) {
         info.context_window = cw;
     }
     // resolved_api_key takes precedence over the dummy key baked into env_key resolution.
@@ -391,6 +417,51 @@ mod tests {
     }
 
     #[test]
+    fn loaded_context_length_wins_over_catalog_max() {
+        let body = serde_json::json!({
+            "data": [
+                {"id": "loaded-at-128k", "type": "llm", "state": "loaded",
+                 "max_context_length": 1048576, "loaded_context_length": 128000},
+                {"id": "not-loaded", "type": "llm", "state": "not-loaded",
+                 "max_context_length": 1048576, "loaded_context_length": 128000},
+                {"id": "loaded-no-length", "type": "llm", "state": "loaded",
+                 "max_context_length": 262144},
+                {"id": "loaded-zero-length", "type": "llm", "state": "loaded",
+                 "max_context_length": 262144, "loaded_context_length": 0}
+            ]
+        });
+        let models = parse_v0_models(&body);
+        let by_id = |id: &str| models.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(
+            by_id("loaded-at-128k").effective_context_length(),
+            Some(128000),
+            "a loaded model serves at its loaded length, not the catalog max"
+        );
+        assert_eq!(
+            by_id("not-loaded").effective_context_length(),
+            Some(1048576),
+            "a not-loaded model keeps the catalog max"
+        );
+        assert_eq!(
+            by_id("loaded-no-length").effective_context_length(),
+            Some(262144),
+            "loaded without a loaded length falls back to the max"
+        );
+        assert_eq!(
+            by_id("loaded-zero-length").effective_context_length(),
+            Some(262144),
+            "a zero loaded length is not a window"
+        );
+        // And the catalog entry carries the effective window.
+        let entry = entry_for_discovered(
+            by_id("loaded-at-128k"),
+            "http://127.0.0.1:1234/v1",
+            None,
+        );
+        assert_eq!(entry.info.context_window.get(), 128000);
+    }
+
+    #[test]
     fn resolve_lm_studio_api_key_returns_value_when_set() {
         assert_eq!(
             resolve_lm_studio_api_key(Some("my-secret-token")),
@@ -428,6 +499,7 @@ mod tests {
             id: "test-model".to_string(),
             loaded: true,
             max_context_length: None,
+            loaded_context_length: None,
             kind: "llm".to_string(),
         };
         let entry = entry_for_discovered(&model, "http://127.0.0.1:1234/v1", Some("real-token"));
@@ -450,6 +522,7 @@ mod tests {
             id: "test-model".to_string(),
             loaded: true,
             max_context_length: None,
+            loaded_context_length: None,
             kind: "llm".to_string(),
         };
         // When no resolved_api_key is provided, entry_for_discovered calls lm_studio_api_key().
