@@ -55,6 +55,12 @@ impl EffortTokenError {
 pub struct ModelState {
     pub available: IndexMap<acp::ModelId, acp::ModelInfo>,
     pub current: Option<acp::ModelId>,
+    /// Decision-model ids (the D1 family) published by the shell on the
+    /// session model state's meta. Deliberately kept out of `available`:
+    /// they are not chat models, so the model picker and the chat
+    /// validators never offer them. The Settings decision-model picker
+    /// reads this list instead.
+    pub decision_models: Vec<acp::ModelId>,
     pub reasoning_effort: Option<ReasoningEffort>,
     /// External override for the context window size (tokens).
     /// When set, `get_context_window()` returns this instead of reading from the current model's metadata.
@@ -195,6 +201,21 @@ impl ModelState {
 
     /// Replace the available-model list.
     /// Leaves `current` and `reasoning_effort` alone; those change only via `/model`, create, or load.
+    /// `(display_name, ModelId)` pairs for the decision models, in the
+    /// snapshot shape used for `available_models`. LM Studio names decision
+    /// models by their id, so the display name is the id.
+    pub fn decision_model_pairs(&self) -> Vec<(String, acp::ModelId)> {
+        self.decision_models
+            .iter()
+            .map(|id| (id.0.to_string(), id.clone()))
+            .collect()
+    }
+
+    /// Replace the decision-model list (models/update propagation).
+    pub fn update_decision_models(&mut self, decision_models: Vec<acp::ModelId>) {
+        self.decision_models = decision_models;
+    }
+
     pub fn update_catalog(&mut self, new_available: IndexMap<acp::ModelId, acp::ModelInfo>) {
         self.available = new_available;
     }
@@ -389,9 +410,22 @@ impl From<Option<acp::SessionModelState>> for ModelState {
                     .and_then(|id| models.get(id))
                     .and_then(|info| parse_context_window_meta(info.meta.as_ref()))
                     .map(std::num::NonZeroU64::get);
+                let decision_models = state
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get("decision_models"))
+                    .and_then(|value| value.as_array())
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| id.as_str())
+                            .map(|id| acp::ModelId::new(id.to_string()))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 Self {
                     available: models,
                     current: current_model,
+                    decision_models,
                     reasoning_effort,
                     context_window_override: None,
                     context_window_selection,
@@ -422,6 +456,45 @@ mod tests {
         );
         state.current = Some(id_a);
         state
+    }
+
+    #[test]
+    fn test_decision_models_come_from_session_state_meta() {
+        let id_a = acp::ModelId::new(Arc::from("model-a"));
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "decision_models".to_string(),
+            serde_json::json!(["d1-2b", "d1-omni-2b"]),
+        );
+        let wire = acp::SessionModelState::new(
+            id_a.clone(),
+            vec![acp::ModelInfo::new(id_a.clone(), "Model A".to_string())],
+        )
+        .meta(meta);
+        let state = ModelState::from(Some(wire));
+        assert_eq!(
+            state.decision_models,
+            vec![
+                acp::ModelId::new(Arc::from("d1-2b")),
+                acp::ModelId::new(Arc::from("d1-omni-2b")),
+            ]
+        );
+        assert_eq!(
+            state.decision_model_pairs(),
+            vec![
+                ("d1-2b".to_string(), acp::ModelId::new(Arc::from("d1-2b"))),
+                (
+                    "d1-omni-2b".to_string(),
+                    acp::ModelId::new(Arc::from("d1-omni-2b"))
+                ),
+            ]
+        );
+        // No meta: empty, never an error.
+        let plain = ModelState::from(Some(acp::SessionModelState::new(
+            id_a.clone(),
+            vec![acp::ModelInfo::new(id_a, "Model A".to_string())],
+        )));
+        assert!(plain.decision_models.is_empty());
     }
 
     #[test]

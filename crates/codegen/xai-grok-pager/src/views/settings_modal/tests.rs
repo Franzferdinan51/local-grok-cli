@@ -405,6 +405,11 @@ fn every_dynamic_enum_setting_has_action_for_string_arm() {
             "Test Model".to_string(),
             acp::ModelId::new(Arc::from("test-model")),
         )],
+        // The decision_model picker resolves against its own list.
+        decision_models: vec![(
+            "Test Model".to_string(),
+            acp::ModelId::new(Arc::from("test-model")),
+        )],
         ..PagerLocalSnapshot::default()
     };
     for meta in reg.all() {

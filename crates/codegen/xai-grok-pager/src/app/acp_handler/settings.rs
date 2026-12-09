@@ -12,6 +12,8 @@ pub(super) fn handle_models_update(notif: &acp::ExtNotification, app: &mut AppVi
         );
 
         app.models.update_catalog(new_models.available.clone());
+        app.models
+            .update_decision_models(new_models.decision_models.clone());
         let stale = app
             .models
             .current
@@ -35,6 +37,10 @@ pub(super) fn handle_models_update(notif: &acp::ExtNotification, app: &mut AppVi
                 .session
                 .models
                 .update_catalog(new_models.available.clone());
+            agent
+                .session
+                .models
+                .update_decision_models(new_models.decision_models.clone());
             agent.refresh_context_total();
         }
         true

@@ -3295,7 +3295,18 @@ impl MvpAgent {
             .cloned()
             .collect();
         self.overlay_session_model_meta(session_id, &model_id, &mut available_models);
-        acp::SessionModelState::new(model_id, available_models)
+        let state = acp::SessionModelState::new(model_id, available_models);
+        let decision_models = self.models_manager.decision_models();
+        if decision_models.is_empty() {
+            state
+        } else {
+            let mut meta = serde_json::Map::new();
+            meta.insert(
+                "decision_models".to_string(),
+                serde_json::json!(decision_models),
+            );
+            state.meta(meta)
+        }
     }
     /// Writes the session's effort and context window selection into the current model's meta.
     fn overlay_session_model_meta(

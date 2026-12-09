@@ -52,6 +52,10 @@ struct CatalogState {
 
 struct Inner {
     catalog: RwLock<CatalogState>,
+    /// Decision-model ids (the D1 family) from the latest local discovery.
+    /// Kept out of the chat catalog; published to clients on the session
+    /// model state's meta so the Settings decision picker can offer them.
+    decision_models: RwLock<Vec<String>>,
     current_model_id: RwLock<acp::ModelId>,
     current_reasoning_effort: RwLock<Option<ReasoningEffort>>,
     auth_manager: Arc<AuthManager>,
@@ -206,6 +210,7 @@ impl ModelsManagerBuilder {
                     models: self.models,
                     ..Default::default()
                 }),
+                decision_models: RwLock::new(Vec::new()),
                 current_model_id: RwLock::new(self.current_model_id),
                 current_reasoning_effort: RwLock::new(current_reasoning_effort),
                 auth_manager: self.auth_manager,
@@ -419,6 +424,12 @@ impl ModelsManager {
     pub fn available(&self) -> IndexMap<acp::ModelId, acp::ModelInfo> {
         let is_session_auth = self.is_session_auth();
         available_models(&self.inner.catalog.read().models, is_session_auth)
+    }
+
+    /// Decision-model ids from the latest local discovery (empty until the
+    /// first refresh lands, and on non-local endpoints).
+    pub fn decision_models(&self) -> Vec<String> {
+        self.inner.decision_models.read().clone()
     }
 
     pub(crate) fn task_model_error(&self, requested: &str) -> Option<String> {
@@ -1220,6 +1231,18 @@ impl ModelsManager {
             })),
         );
         let endpoint = self.inner.endpoint.clone();
+        if local {
+            let endpoints = cfg.endpoints.clone();
+            let decision = tokio::task::spawn_blocking(move || {
+                super::lm_studio::fetch_local_decision_models(&endpoints)
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(decision) = decision {
+                *self.inner.decision_models.write() = decision;
+            }
+        }
         let new_prefetched = if local {
             let endpoints = cfg.endpoints.clone();
             tokio::task::spawn_blocking(move || {

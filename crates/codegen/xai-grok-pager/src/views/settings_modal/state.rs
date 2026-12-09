@@ -1058,7 +1058,7 @@ pub(super) fn action_for_string(
                 Some(Action::ClearDecisionModel)
             } else {
                 snapshot
-                    .resolve_model_name(&value)
+                    .resolve_decision_model_name(&value)
                     .map(Action::SetDecisionModel)
             }
         }

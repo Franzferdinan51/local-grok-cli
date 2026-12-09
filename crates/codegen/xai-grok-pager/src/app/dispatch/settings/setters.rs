@@ -2021,7 +2021,8 @@ pub(in crate::app::dispatch) fn set_decision_model(
             return vec![];
         };
         let display = agent.session.models.display_name_for(&new_id);
-        let has = agent.session.models.available.contains_key(&new_id);
+        let has = agent.session.models.available.contains_key(&new_id)
+            || agent.session.models.decision_models.contains(&new_id);
         (display, has)
     };
     if !available_has_new {

@@ -1723,7 +1723,7 @@ pub fn default_settings() -> Vec<SettingMeta> {
             keywords: &["decision", "d1", "systemone", "model", "route", "models"],
             kind: SettingKind::DynamicEnum {
                 default: "",
-                source: DynamicEnumSource::ActiveModelCatalog,
+                source: DynamicEnumSource::DecisionModelCatalog,
                 supports_preview: false,
             },
             restart_required: false,

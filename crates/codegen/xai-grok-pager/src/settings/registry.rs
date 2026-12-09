@@ -95,6 +95,9 @@ pub enum DynamicEnumSource {
     /// Models from the active session's catalog.
     /// Prepends a `"(no override)"` sentinel so the user can clear the setting.
     ActiveModelCatalog,
+    /// Decision models (the D1 family) published alongside the catalog.
+    /// Prepends a `"(no override)"` sentinel so the user can clear the setting.
+    DecisionModelCatalog,
 }
 
 /// Build the owned choice list for a `DynamicEnum` at picker-open time.
@@ -112,6 +115,23 @@ pub fn dynamic_enum_choices(
                 description: "Inherit the default model (no per-user override).".to_string(),
             });
             for (name, _id) in &snapshot.available_models {
+                out.push(OwnedEnumChoice {
+                    canonical: name.clone(),
+                    display: name.clone(),
+                    description: String::new(),
+                });
+            }
+            out
+        }
+        DynamicEnumSource::DecisionModelCatalog => {
+            let mut out = Vec::with_capacity(snapshot.decision_models.len() + 1);
+            out.push(OwnedEnumChoice {
+                canonical: String::new(),
+                display: "(no override)".to_string(),
+                description: "Use the decision layer's built-in default (no per-user override)."
+                    .to_string(),
+            });
+            for (name, _id) in &snapshot.decision_models {
                 out.push(OwnedEnumChoice {
                     canonical: name.clone(),
                     display: name.clone(),
@@ -340,6 +360,10 @@ pub struct PagerLocalSnapshot {
     /// `(display_name, ModelId)` pairs from the active session's catalog.
     /// Cloned into the snapshot so the modal's validator and resolver are self-contained (the modal outlives the borrow on `app.agents`).
     pub available_models: Vec<(String, acp::ModelId)>,
+    /// `(display_name, ModelId)` pairs for the decision models (D1 family),
+    /// published separately from the chat catalog. Only the
+    /// `decision_model` setting resolves against this list.
+    pub decision_models: Vec<(String, acp::ModelId)>,
     /// Whether the user has opted OUT of coding data sharing. Lives in auth metadata (no `UiConfig` field). The mapping
     /// is inverted: `opt_out == false` renders as the canonical "opt-in". The snapshot default is `true` (opted out) to
     /// match the safer consumer default.
@@ -383,6 +407,7 @@ impl Default for PagerLocalSnapshot {
             auto_mode: false,
             current_model_name: None,
             available_models: Vec::new(),
+            decision_models: Vec::new(),
             coding_data_sharing_opt_out: true,
             coding_data_sharing_lock: None,
             plan_mode_active: false,
@@ -463,6 +488,18 @@ impl PagerLocalSnapshot {
     /// Ids aren't carried in the snapshot's primary key; callers needing id-based resolution should use `ModelState::resolve_by_name_or_id`.
     pub fn resolve_model_name(&self, query: &str) -> Option<acp::ModelId> {
         self.available_models.iter().find_map(|(name, id)| {
+            if name.eq_ignore_ascii_case(query) {
+                Some(id.clone())
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Resolve a name against the decision-model list (the `decision_model`
+    /// setting's picker canonicals live there, not in the chat catalog).
+    pub fn resolve_decision_model_name(&self, query: &str) -> Option<acp::ModelId> {
+        self.decision_models.iter().find_map(|(name, id)| {
             if name.eq_ignore_ascii_case(query) {
                 Some(id.clone())
             } else {

@@ -36,6 +36,19 @@ fn is_chat_model(kind: &str, id: &str) -> bool {
     k.is_empty() || k == "llm" || k == "vlm"
 }
 
+/// Decision models (the SystemOne D1 family) are not chat models: LM Studio
+/// tags them `type: "decision"`, and on the type-less `/v1` list they are the
+/// `d1-*` ids. They stay out of the chat catalog but the Settings decision
+/// picker needs them, so discovery collects them separately.
+fn is_decision_model(kind: &str, id: &str) -> bool {
+    let k = kind.trim().to_ascii_lowercase();
+    let idl = id.to_ascii_lowercase();
+    if idl.contains("embed") {
+        return false;
+    }
+    k == "decision" || (k.is_empty() && idl.starts_with("d1-"))
+}
+
 fn local_reasoning_effort_options() -> Vec<ReasoningEffortOption> {
     [
         ReasoningEffort::Minimal,
@@ -127,6 +140,16 @@ pub(crate) fn select_listed_models(models: Vec<DiscoveredModel>) -> Vec<Discover
         .collect();
     chat.sort_by_key(|m| !m.loaded);
     chat
+}
+
+/// The decision models from a discovery pass, loaded first like the chat list.
+pub(crate) fn select_decision_models(models: Vec<DiscoveredModel>) -> Vec<String> {
+    let mut decision: Vec<&DiscoveredModel> = models
+        .iter()
+        .filter(|m| is_decision_model(&m.kind, &m.id))
+        .collect();
+    decision.sort_by_key(|m| !m.loaded);
+    decision.into_iter().map(|m| m.id.clone()).collect()
 }
 
 /// Resolve the LM Studio API key from an optional raw env value.
@@ -286,6 +309,42 @@ pub(crate) fn fetch_local_inference_catalog(
     None
 }
 
+/// Blocking GET of LM Studio's decision-model ids (the D1 family).
+/// `None` when the server is unreachable; `Some(vec![])` when it answers
+/// with no decision models. Mirrors `fetch_local_inference_catalog`'s
+/// endpoint walk: native `/api/v0/models` first, then `/v1/models`.
+pub(crate) fn fetch_local_decision_models(endpoints: &EndpointsConfig) -> Option<Vec<String>> {
+    let base = endpoints.resolve_inference_base_url();
+    if !crate::agent::config::is_local_inference_url(&base) {
+        return None;
+    }
+    let origin = base.trim_end_matches('/');
+    let root = origin.strip_suffix("/v1").unwrap_or(origin);
+    let api_key = lm_studio_api_key();
+    let bearer = format!("Bearer {api_key}");
+    let client = crate::http::shared_startup_blocking_client();
+    let timeout = crate::http::STARTUP_FETCH_TIMEOUT;
+    let get_json = |url: &str| -> Option<serde_json::Value> {
+        let response = client
+            .get(url)
+            .timeout(timeout)
+            .header("Authorization", &bearer)
+            .send()
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json().ok()
+    };
+    if let Some(json) = get_json(&format!("{root}/api/v0/models")) {
+        return Some(select_decision_models(parse_v0_models(&json)));
+    }
+    if let Some(json) = get_json(&format!("{origin}/models")) {
+        return Some(select_decision_models(parse_v1_models(&json)));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +352,44 @@ mod tests {
     // ── Pure resolver tests ───────────────────────────────────────────────────
 
     /// `resolve_lm_studio_api_key` returns the value when `Some` and non-blank.
+    #[test]
+    fn decision_models_come_from_the_decision_type_and_d1_ids() {
+        let body = serde_json::json!({
+            "data": [
+                {"id": "qwen4-35b-a3b", "type": "llm", "state": "loaded"},
+                {"id": "d1-2b", "type": "decision", "state": "loaded"},
+                {"id": "d1-omni-2b", "type": "decision", "state": "not-loaded"},
+                {"id": "text-embedding-nomic-embed-text-v1.5", "type": "embeddings", "state": "not-loaded"}
+            ]
+        });
+        assert_eq!(
+            select_decision_models(parse_v0_models(&body)),
+            vec!["d1-2b".to_string(), "d1-omni-2b".to_string()],
+            "decision-type models are collected, loaded first; chat and embedding models are not"
+        );
+        // The type-less /v1 shape: d1-* ids still count, chat models do not.
+        let body = serde_json::json!({
+            "data": [
+                {"id": "qwen4-35b-a3b"},
+                {"id": "d1-3b"}
+            ]
+        });
+        assert_eq!(
+            select_decision_models(parse_v1_models(&body)),
+            vec!["d1-3b".to_string()]
+        );
+        // And the chat list still excludes decision models.
+        let body = serde_json::json!({
+            "data": [
+                {"id": "qwen4-35b-a3b", "type": "llm", "state": "loaded"},
+                {"id": "d1-2b", "type": "decision", "state": "loaded"}
+            ]
+        });
+        let listed = select_listed_models(parse_v0_models(&body));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "qwen4-35b-a3b");
+    }
+
     #[test]
     fn resolve_lm_studio_api_key_returns_value_when_set() {
         assert_eq!(

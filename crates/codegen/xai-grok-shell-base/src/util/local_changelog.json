@@ -1,6 +1,11 @@
 [
   {
     "category": "fix",
+    "description": "Fixes the Settings decision-model picker listing chat models instead of the D1 family: LM Studio tags decision models with a dedicated type that the chat catalog deliberately filters out, so the picker (which read the chat catalog) never showed d1-2b, d1-omni-2b, d1-3b, or d1-omni-600m, and its save check would have rejected them anyway. Discovery now collects decision models alongside the catalog, they travel on the session model state's meta, and the picker resolves and saves against its own decision-only list. The chat model picker is unchanged.",
+    "breaking_change": false
+  },
+  {
+    "category": "fix",
     "description": "Fixes 0.11.1's parked-signal grace panicking on its first real stop signal: the headless signal watcher's Tokio runtime was built with timers disabled, and the new 10-second grace sleep is the first timer that runtime ever used, so a mid-turn SIGTERM aborted the process instead of exiting gracefully. Caught by the live SIGTERM proof of the 0.11.1 build; the watcher runtime now enables timers, with a regression test that drives a parked signal through the real watcher thread.",
     "breaking_change": false
   },
