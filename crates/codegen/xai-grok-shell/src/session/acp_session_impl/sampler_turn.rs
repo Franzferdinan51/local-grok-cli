@@ -1263,7 +1263,9 @@ impl SessionActor {
         // Never compact mid-salvage: the rewrite would drop the continue reminder and split the joined report
         // Genuine overflows already completed truncated in the quiet arm above
         // The remaining mid-salvage kinds (rate limit) take their terminal arms below
-        if !mid_salvage_continuation && let Some(cw) = self.overflow_context_window(&error).await {
+        if !mid_salvage_continuation
+            && let Some((cw, trigger_source)) = self.overflow_context_window(&error).await
+        {
             {
                 let total_tokens = self.chat_state_handle.get_estimated_total_tokens().await;
                 let percentage = xai_token_estimation::usage_percentage_u8(total_tokens, cw);
@@ -1282,6 +1284,7 @@ impl SessionActor {
                     context_window: cw,
                     percentage,
                     reason_override: None,
+                    trigger_source,
                 };
                 if let Err(e) = self.run_compact_only(trigger_info, false).await {
                     if Self::is_auth_compact_error(&e) {

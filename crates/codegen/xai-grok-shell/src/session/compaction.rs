@@ -401,7 +401,29 @@ pub(crate) struct AutoCompactTriggerInfo {
     pub context_window: u64,
     pub percentage: u8,
     pub reason_override: Option<&'static str>,
+    /// Which path fired this auto-compact: "threshold", "forced_debug",
+    /// "preflight_overflow", "error_metadata", "error_text_fallback",
+    /// "model_switch_threshold", or "model_family_switch". Recorded in
+    /// the compaction span/log so a firing is attributable from the
+    /// session record alone (2026-12-09: a 7%-full firing took an
+    /// archaeology dig because no path recorded itself).
+    pub trigger_source: &'static str,
 }
+/// Floor for the error-text fallback in
+/// `SessionActor::overflow_context_window`: error text alone only proves
+/// an overflow once the local estimate reaches half the session window.
+/// Below that, a stray backend error (e.g. a truncated generation whose
+/// text happens to match a context-length error) must not compact a
+/// session that is nowhere near full — the 2026-12-09 firing at 7% of
+/// the nominal window came through this fallback with no floor at all.
+fn error_text_fallback_window(estimated_total: u64, session_window: u64) -> Option<u64> {
+    if session_window == 0 || estimated_total.saturating_mul(2) < session_window {
+        None
+    } else {
+        Some(session_window)
+    }
+}
+
 /// The "always fits" lossy summarization budget (~70% of window, minus tool definitions); shared by the ladder's Lossy step and the cold Lossy start.
 fn lossy_input_budget(context_window: u64, tool_tokens: u64) -> u64 {
     (context_window.saturating_mul(7) / 10).saturating_sub(tool_tokens)
@@ -2134,6 +2156,7 @@ impl SessionActor {
                 context_window: cw,
                 percentage,
                 reason_override: None,
+                trigger_source: "threshold",
             })
         } else {
             None
@@ -2155,18 +2178,26 @@ impl SessionActor {
     ///
     /// Prefers the server-reported window (`should_compact_on_error`: the
     /// estimate exceeds the error's `model_metadata.context_window`). Falls
-    /// back to the session window when the error text alone proves an
+    /// back to the session window when the error text indicates an
     /// overflow: local backends such as LM Studio report no model metadata,
     /// and the token estimate is known to undercount dense tool output, so
-    /// the server's verdict wins over the estimate here.
+    /// the server's verdict wins over the estimate here — but only once
+    /// the estimate reaches half the session window (`error_text_fallback_window`);
+    /// below that floor, error text alone (e.g. a truncated generation
+    /// misreported as a context error) must not compact a session that is
+    /// nowhere near full. Returns the window plus the trigger source.
     pub(crate) async fn overflow_context_window(
         &self,
         err: &xai_grok_sampler::SamplingErrorInfo,
-    ) -> Option<u64> {
+    ) -> Option<(u64, &'static str)> {
         if self.should_compact_on_error(err).await {
             // `should_compact_on_error` is true only with
             // `model_metadata.context_window` Some(>0).
-            return err.model_metadata.as_ref().and_then(|m| m.context_window);
+            return err
+                .model_metadata
+                .as_ref()
+                .and_then(|m| m.context_window)
+                .map(|cw| (cw, "error_metadata"));
         }
         if self.compaction.is_suppressed() {
             return None;
@@ -2174,10 +2205,20 @@ impl SessionActor {
         if !xai_grok_sampling_types::is_context_length_error(&err.message) {
             return None;
         }
-        self.chat_state_handle
-            .get_sampling_config()
-            .await
-            .map(|c| c.context_window.get())
+        let cfg = self.chat_state_handle.get_sampling_config().await?;
+        let session_window = cfg.context_window.get();
+        let estimated_total = self.chat_state_handle.get_estimated_total_tokens().await;
+        match error_text_fallback_window(estimated_total, session_window) {
+            Some(cw) => Some((cw, "error_text_fallback")),
+            None => {
+                tracing::warn!(
+                    estimated_total,
+                    session_window,
+                    "context-length error text ignored: local estimate is under                      50% of the session window, so error text alone does not                      trigger compaction"
+                );
+                None
+            }
+        }
     }
     /// The request's token estimate exceeds the failed response's reported context window.
     /// This probable-overflow signal is shared by compact-and-resubmit and the mid-salvage truncated-complete arm.
@@ -2243,6 +2284,7 @@ impl SessionActor {
                 context_window: cw,
                 percentage,
                 reason_override: None,
+                trigger_source: "forced_debug",
             });
         }
         if let Some(trigger_info) = self.should_auto_compact(estimated_total, context_window) {
@@ -2283,6 +2325,7 @@ impl SessionActor {
             context_window: cw,
             percentage,
             reason_override: None,
+            trigger_source: "preflight_overflow",
         })
     }
     /// On model change: clear sticky/other suppress and compact if the window shrank.
@@ -2309,9 +2352,11 @@ impl SessionActor {
             return Ok(());
         }
         let total_tokens = self.chat_state_handle.get_estimated_total_tokens().await;
-        let Some(trigger_info) = self.should_auto_compact(total_tokens, cfg.context_window) else {
+        let Some(mut trigger_info) = self.should_auto_compact(total_tokens, cfg.context_window)
+        else {
             return Ok(());
         };
+        trigger_info.trigger_source = "model_switch_threshold";
         tracing::info!(
             "Proactive model-switch compact: {} ({}) -> {} ({}), {}% full",
             prev.model_slug,
@@ -2370,6 +2415,14 @@ impl SessionActor {
             tokens_before: trigger_info.tokens_used,
             percentage: trigger_info.percentage,
         });
+        tracing::Span::current().record("detail", trigger_info.trigger_source);
+        tracing::info!(
+            trigger_source = trigger_info.trigger_source,
+            tokens_used = trigger_info.tokens_used,
+            context_window = trigger_info.context_window,
+            percentage = trigger_info.percentage,
+            "auto-compact trigger source"
+        );
         self.signals_handle()
             .record_compaction(trigger_info.tokens_used);
         let reason = if trigger_info.reason_override == Some(MODEL_FAMILY_SWITCH_COMPACT_BANNER) {

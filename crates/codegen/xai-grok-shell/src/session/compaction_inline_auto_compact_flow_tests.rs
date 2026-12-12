@@ -6,7 +6,7 @@ fn at<T>(xs: &[T], i: usize) -> &T {
     x
 }
 use super::super::*;
-use super::{AutoCompactTriggerInfo, SuppressReason};
+use super::{AutoCompactTriggerInfo, SuppressReason, error_text_fallback_window};
 use crate::session::SwitchContextWindow;
 use crate::session::acp_session::McpReminderMode;
 use crate::terminal::AsyncTerminalRunner;
@@ -984,6 +984,7 @@ async fn e2e_auto_compact_401_suppresses_auth_and_surfaces_reauth() {
                         context_window: 200_000,
                         percentage: 90,
                         reason_override: None,
+                        trigger_source: "threshold",
                     },
                     false,
                 )
@@ -1090,6 +1091,7 @@ async fn e2e_auto_compact_413_steps_ladder_then_sticky_size_suppress() {
                         context_window: 200_000,
                         percentage: 90,
                         reason_override: None,
+                        trigger_source: "threshold",
                     },
                     false,
                 )
@@ -1337,6 +1339,7 @@ async fn bare_manual_compact_failure_does_not_suppress_auto() {
                         context_window: 200_000,
                         percentage: 90,
                         reason_override: None,
+                        trigger_source: "threshold",
                     },
                     false,
                 )
@@ -1378,6 +1381,7 @@ async fn transient_auto_compact_failure_notifies_with_real_error() {
                         context_window: 200_000,
                         percentage: 90,
                         reason_override: None,
+                        trigger_source: "threshold",
                     },
                     false,
                 )
@@ -2091,6 +2095,7 @@ async fn test_model_switch_compaction_triggers_on_downgrade() {
             let total = actor.chat_state_handle.get_estimated_total_tokens().await;
             let trigger = actor.should_auto_compact(total, cfg.context_window);
             assert!(trigger.is_some(), "86% > 85% threshold, should trigger");
+            assert_eq!(trigger.unwrap().trigger_source, "threshold");
             actor.compaction.previous_model.set(Some(
                 crate::session::compaction_config::PreviousModelInfo {
                     model_slug: "small-model".to_string(),
@@ -2133,4 +2138,23 @@ async fn get_transcript_path_returns_some_when_file_exists() {
             let _ = std::fs::remove_dir_all(&session_dir);
         })
         .await;
+}
+
+#[test]
+fn error_text_fallback_floor_blocks_low_estimates() {
+    // The 2026-12-09 firing: 75,620 tokens against a nominal 1,048,576
+    // window (7%) compacted on error text alone. Under the floor it must not.
+    assert_eq!(error_text_fallback_window(75_620, 1_048_576), None);
+    assert_eq!(error_text_fallback_window(49_999, 100_000), None);
+    assert_eq!(error_text_fallback_window(0, 100_000), None);
+    assert_eq!(error_text_fallback_window(10, 0), None);
+}
+
+#[test]
+fn error_text_fallback_floor_allows_genuine_overflow() {
+    // At/above half the window the backend verdict still wins.
+    assert_eq!(error_text_fallback_window(50_000, 100_000), Some(100_000));
+    // 75,620 against the REAL 128,000 loaded window is 59%: compact.
+    assert_eq!(error_text_fallback_window(75_620, 128_000), Some(128_000));
+    assert_eq!(error_text_fallback_window(200_000, 100_000), Some(100_000));
 }

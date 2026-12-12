@@ -453,11 +453,7 @@ mod tests {
             "a zero loaded length is not a window"
         );
         // And the catalog entry carries the effective window.
-        let entry = entry_for_discovered(
-            by_id("loaded-at-128k"),
-            "http://127.0.0.1:1234/v1",
-            None,
-        );
+        let entry = entry_for_discovered(by_id("loaded-at-128k"), "http://127.0.0.1:1234/v1", None);
         assert_eq!(entry.info.context_window.get(), 128000);
     }
 
