@@ -106,7 +106,7 @@ Examples:
 See ~/.grok/README.md for more information.
 ")]
     Wrap(WrapArgs),
-    /// Export a session transcript as Markdown
+    /// Export a session transcript as Markdown (or a standalone HTML file with --format html)
     Export(crate::export_cmd::ExportArgs),
     /// Export or upload session trace data
     Trace(crate::trace_cmd::TraceArgs),

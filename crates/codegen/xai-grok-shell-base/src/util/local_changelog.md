@@ -1,3 +1,11 @@
+# Grok Local 0.12.0
+
+- HTML session export (FreeHand port): `grok-local export <session-id> --format html` writes a single self-contained HTML file of the session transcript — same User / Assistant / Tools sectioning as the Markdown export, inline CSS with light and dark schemes, no scripts, no external resources. Transcript content is escaped end-to-end and raw HTML inside a transcript renders as text, so an exported file can be shared or archived without carrying live markup from the conversation. Default Markdown export unchanged.
+
+# Grok Local 0.11.5
+
+- Auto-compact now records which path fired it (threshold, preflight overflow, backend-error metadata, error-text fallback, model switch) in the compaction record and log, and the error-text fallback only compacts when the local estimate is at least 50% of the session window — a backend context error alone no longer compacts a session that is nowhere near full.
+
 # Grok Local 0.11.4
 
 - Sessions on LM Studio models now use the context length the model is actually loaded at, not the catalog maximum. LM Studio reports both (a Qwen4 build catalogued at 1,048,576 was loaded at 128,000); grok-local read only the maximum, so the header percentage, the auto-compact threshold, and output budgeting all ran against a window eight times the real one — long sessions truncated at a displayed ~12% full, and one compaction fired at a displayed 7% that was really 59%. Discovery now reads loaded_context_length and the effective window follows it whenever the model is loaded; not-loaded models keep the catalog maximum.

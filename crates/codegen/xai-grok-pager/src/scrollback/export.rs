@@ -61,6 +61,111 @@ pub fn render_blocks_to_markdown<'a>(blocks: impl IntoIterator<Item = &'a Render
     out
 }
 
+/// Escape the HTML-significant characters in transcript text. Exported
+/// HTML is a shareable artifact: transcript content is data, never markup.
+pub fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Render one agent message's Markdown source to HTML. Raw HTML in the
+/// source is demoted to plain text (Html / InlineHtml events become Text,
+/// which the HTML writer escapes) so a transcript can never inject markup
+/// or script into the exported file.
+fn markdown_to_html(md: &str) -> String {
+    let options = pulldown_cmark::Options::ENABLE_TABLES
+        | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
+        | pulldown_cmark::Options::ENABLE_TASKLISTS;
+    let events = pulldown_cmark::Parser::new_ext(md, options).map(|ev| match ev {
+        pulldown_cmark::Event::Html(s) => pulldown_cmark::Event::Text(s),
+        pulldown_cmark::Event::InlineHtml(s) => pulldown_cmark::Event::Text(s),
+        other => other,
+    });
+    let mut out = String::new();
+    pulldown_cmark::html::push_html(&mut out, events);
+    out
+}
+
+/// The HTML twin of [`render_blocks_to_markdown`]: same block selection and
+/// sectioning (User / Assistant / Tools, non-conversation chrome skipped,
+/// consecutive assistant messages coalesced), rendered as an HTML body
+/// fragment. Wrap it in a document shell (see `export_cmd`) for a complete
+/// standalone file. Every transcript string is escaped or rendered through
+/// [`markdown_to_html`], which strips raw HTML — the fragment contains no
+/// markup that came from the transcript itself.
+pub fn render_blocks_to_html<'a>(blocks: impl IntoIterator<Item = &'a RenderBlock>) -> String {
+    let mut out = String::new();
+    let mut last_was_agent = false;
+    let mut in_tools_section = false;
+
+    for b in blocks {
+        match b {
+            RenderBlock::UserPrompt(u) => {
+                if last_was_agent {
+                    out.push_str("</section>\n");
+                    last_was_agent = false;
+                }
+                if in_tools_section {
+                    out.push_str("</ul>\n</section>\n");
+                    in_tools_section = false;
+                }
+                out.push_str(
+                    "<section class=\"turn user\">\n<h2>User</h2>\n<p class=\"user-text\">",
+                );
+                out.push_str(&html_escape(&u.copy_text()));
+                out.push_str("</p>\n</section>\n");
+            }
+            RenderBlock::AgentMessage(a) => {
+                if !last_was_agent {
+                    if in_tools_section {
+                        out.push_str("</ul>\n</section>\n");
+                        in_tools_section = false;
+                    }
+                    out.push_str("<section class=\"turn assistant\">\n<h2>Assistant</h2>\n");
+                }
+                out.push_str(&markdown_to_html(&a.copy_text(true)));
+                last_was_agent = true;
+            }
+            RenderBlock::ToolCall(tc) => {
+                if last_was_agent {
+                    out.push_str("</section>\n");
+                    last_was_agent = false;
+                }
+                if !in_tools_section {
+                    out.push_str("<section class=\"turn tools\">\n<h2>Tools</h2>\n<ul>\n");
+                    in_tools_section = true;
+                }
+                out.push_str("<li>");
+                out.push_str(&html_escape(&tool_summary(tc)));
+                out.push_str("</li>\n");
+            }
+            // Skip all non-conversation chrome, same as the Markdown export.
+            _ => {}
+        }
+    }
+
+    if in_tools_section {
+        out.push_str("</ul>\n</section>\n");
+    }
+    if last_was_agent {
+        out.push_str("</section>\n");
+    }
+
+    let trimmed_len = out.trim_end().len();
+    out.truncate(trimmed_len);
+    out
+}
+
 fn tool_summary(tc: &ToolCallBlock) -> String {
     match tc {
         ToolCallBlock::Read(r) => {
@@ -98,5 +203,40 @@ mod tests {
     fn empty_blocks_yield_empty_string() {
         let out = render_blocks_to_markdown(std::iter::empty::<&RenderBlock>());
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn empty_blocks_yield_empty_html() {
+        let out = render_blocks_to_html(std::iter::empty::<&RenderBlock>());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn html_escape_covers_all_significant_chars() {
+        assert_eq!(
+            html_escape("<a href=\"x\">&'"),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&#39;"
+        );
+        assert_eq!(html_escape("plain text"), "plain text");
+    }
+
+    #[test]
+    fn markdown_to_html_renders_markdown_but_never_raw_html() {
+        let out = markdown_to_html("# Title\n\nSome **bold** text.");
+        assert!(out.contains("<h1>Title</h1>"), "got: {out}");
+        assert!(out.contains("<strong>bold</strong>"), "got: {out}");
+
+        let hostile =
+            markdown_to_html("ok\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>");
+        assert!(!hostile.contains("<script>"), "got: {hostile}");
+        assert!(!hostile.contains("<img"), "got: {hostile}");
+        assert!(hostile.contains("&lt;script&gt;"), "got: {hostile}");
+    }
+
+    #[test]
+    fn markdown_to_html_escapes_inline_html() {
+        let out = markdown_to_html("run `<b>bold</b>` and <i>raw</i>");
+        assert!(!out.contains("<i>raw</i>"), "got: {out}");
+        assert!(out.contains("&lt;i&gt;"), "got: {out}");
     }
 }
