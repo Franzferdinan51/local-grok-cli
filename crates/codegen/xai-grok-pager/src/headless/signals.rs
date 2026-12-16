@@ -160,18 +160,20 @@ async fn forced_exit_code_with_grace(
     handoff: &SignalHandoff,
     grace: Duration,
 ) -> i32 {
-    loop {
-        let code = signals.next_code().await;
-        match route_signal(handoff, code) {
-            SignalRoute::Exit => return code,
-            SignalRoute::Pending => {
-                tokio::select! {
-                    second = signals.next_code() => {
-                        route_signal(handoff, second);
-                        return second;
-                    }
-                    () = tokio::time::sleep(grace) => return code,
+    // No loop: the first signal always resolves this future. An unparked
+    // signal exits at once; a parked one resolves on the second signal or
+    // when the grace expires. (Restructured 2026-12-16: clippy's
+    // never_loop lint was right that the old `loop` could never iterate.)
+    let code = signals.next_code().await;
+    match route_signal(handoff, code) {
+        SignalRoute::Exit => code,
+        SignalRoute::Pending => {
+            tokio::select! {
+                second = signals.next_code() => {
+                    let _ = route_signal(handoff, second);
+                    second
                 }
+                () = tokio::time::sleep(grace) => code,
             }
         }
     }
