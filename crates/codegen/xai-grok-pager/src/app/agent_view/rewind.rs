@@ -106,9 +106,11 @@ impl AgentView {
             RewindInput::Dismissed => InputOutcome::Action(Action::RewindDismiss),
             RewindInput::CancelTurnThenProceed => InputOutcome::Action(Action::RewindCancelOffer),
             RewindInput::DismissError => InputOutcome::Action(Action::RewindDismissError),
-            RewindInput::Confirm(target) => InputOutcome::Action(Action::RewindConfirm(target)),
-            RewindInput::ConfirmNeverAsk(target) => {
-                InputOutcome::Action(Action::RewindConfirmNeverAsk(target))
+            RewindInput::Confirm(target, mode) => {
+                InputOutcome::Action(Action::RewindConfirm(target, mode))
+            }
+            RewindInput::ConfirmNeverAsk(target, mode) => {
+                InputOutcome::Action(Action::RewindConfirmNeverAsk(target, mode))
             }
             RewindInput::PickerSelect(prompt_index) => {
                 InputOutcome::Action(Action::RewindPickerSelect(prompt_index))

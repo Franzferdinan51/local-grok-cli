@@ -965,9 +965,9 @@ pub enum Action {
     Rewind,
     RewindShowPicker,
     RewindPickerSelect(usize),
-    RewindConfirm(usize),
+    RewindConfirm(usize, crate::views::rewind::RewindModeChoice),
     /// Confirm rewind and turn off `confirm_before_rewind` for future rewinds.
-    RewindConfirmNeverAsk(usize),
+    RewindConfirmNeverAsk(usize, crate::views::rewind::RewindModeChoice),
     RewindCancelOffer,
     RewindDismiss,
     RewindDismissError,
@@ -2201,6 +2201,7 @@ pub enum Effect {
         agent_id: AgentId,
         session_id: acp::SessionId,
         target_prompt_index: usize,
+        mode: crate::views::rewind::RewindModeChoice,
     },
     /// Fetch billing/credit usage from the agent's `x.ai/billing` extension.
     /// When `silent` is true the result updates `credit_balance` without pushing a system message into scrollback.

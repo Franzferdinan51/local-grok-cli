@@ -1,12 +1,17 @@
 [
   {
     "category": "feature",
+    "description": "The /rewind picker can now undo file changes, not just the conversation. The picker's confirm step offers the mode — Conversation and files (the full rewind, listed first), Conversation only, or Files only — and the chosen mode is what gets executed; before, the picker hardcoded conversation-only, so files were never reverted from the TUI even though the shell supported the other modes. \"Don't ask again\" still turns the confirm step off, and with it off a picker selection now runs the full rewind. A files-only rewind leaves the conversation and its scrollback untouched, and the completion message reports what was actually reverted (conversation, files, or both).",
+    "breaking_change": false
+  },
+  {
+    "category": "feature",
     "description": "Session export can now produce a single self-contained HTML file: `grok-local export <session-id> --format html` renders the same transcript as the Markdown export (user / assistant / tool sections) as a standalone page with inline CSS (light and dark), no scripts and no external resources, so it opens offline and is safe to share — transcript content is always escaped and raw HTML in a transcript is rendered as text, never markup. The default Markdown export is unchanged.",
     "breaking_change": false
   },
   {
     "category": "fix",
-    "description": "Sessions on LM Studio models now use the context length the model is actually loaded at, not the catalog maximum. LM Studio reports both (a Qwen4 build catalogued at 1,048,576 was loaded at 128,000); grok-local read only the maximum, so the header percentage, the auto-compact threshold, and output budgeting all ran against a window eight times the real one \u2014 long sessions truncated at a displayed ~12% full, and one compaction fired at a displayed 7% that was really 59%. Discovery now reads loaded_context_length and the effective window follows it whenever the model is loaded; not-loaded models keep the catalog maximum.",
+    "description": "Sessions on LM Studio models now use the context length the model is actually loaded at, not the catalog maximum. LM Studio reports both (a Qwen4 build catalogued at 1,048,576 was loaded at 128,000); grok-local read only the maximum, so the header percentage, the auto-compact threshold, and output budgeting all ran against a window eight times the real one — long sessions truncated at a displayed ~12% full, and one compaction fired at a displayed 7% that was really 59%. Discovery now reads loaded_context_length and the effective window follows it whenever the model is loaded; not-loaded models keep the catalog maximum.",
     "breaking_change": false
   },
   {
@@ -31,7 +36,7 @@
   },
   {
     "category": "behavior",
-    "description": "The SystemOne decision layer no longer chooses models at all: the router's model pick and expected-utility model ranking were removed from the route decision, the evidence line, and the route record, in every mode. Automatic model selection (model_selection = \"auto\", --model auto) is deprecated and now behaves exactly like pinned \u2014 the model you set is always the model that runs. The decision layer still decides tier, effort, loop caps, tool ranking, plan ranking, and second opinions.",
+    "description": "The SystemOne decision layer no longer chooses models at all: the router's model pick and expected-utility model ranking were removed from the route decision, the evidence line, and the route record, in every mode. Automatic model selection (model_selection = \"auto\", --model auto) is deprecated and now behaves exactly like pinned — the model you set is always the model that runs. The decision layer still decides tier, effort, loop caps, tool ranking, plan ranking, and second opinions.",
     "breaking_change": true
   },
   {
@@ -46,17 +51,17 @@
   },
   {
     "category": "features",
-    "description": "Anti doom-looping now works locally: the chat-completions path detects a reasoning stream repeating itself, aborts it, and resamples \u2014 no server report needed, so LM Studio models are protected too.",
+    "description": "Anti doom-looping now works locally: the chat-completions path detects a reasoning stream repeating itself, aborts it, and resamples — no server report needed, so LM Studio models are protected too.",
     "breaking_change": false
   },
   {
     "category": "fixes",
-    "description": "With the model pinned, SystemOne no longer records or displays a model advisory or ranking \u2014 no model verdict is emitted at all.",
+    "description": "With the model pinned, SystemOne no longer records or displays a model advisory or ranking — no model verdict is emitted at all.",
     "breaking_change": false
   },
   {
     "category": "fixes",
-    "description": "Subagents and workflow agents now always inherit the pinned model \u2014 under a pin the subagent tool offers no model choice and explicit picks are rejected.",
+    "description": "Subagents and workflow agents now always inherit the pinned model — under a pin the subagent tool offers no model choice and explicit picks are rejected.",
     "breaking_change": false
   },
   {

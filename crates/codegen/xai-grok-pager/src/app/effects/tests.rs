@@ -3030,13 +3030,19 @@ fn worktree_resume_failure_sanitizes_detail_before_hint() {
     assert_eq!(id_msg, "couldn't resume worktree session: No space left on device");
 }
 #[test]
-fn rewind_execute_params_sends_conversation_only_with_force() {
-    let params = rewind_execute_params("sess-1", 3);
-    assert_eq!(j(&params, "sessionId"), "sess-1");
-    assert_eq!(j(&params, "targetPromptIndex"), 3);
-    assert_eq!(j(&params, "force"), true);
-    assert_eq!(j(&params, "mode"), REWIND_MODE_WIRE);
-    assert_eq!(j(&params, "mode"), "conversation_only");
+fn rewind_execute_params_send_the_chosen_mode_with_force() {
+    use crate::views::rewind::RewindModeChoice;
+    for (mode, wire) in [
+        (RewindModeChoice::All, "all"),
+        (RewindModeChoice::ConversationOnly, "conversation_only"),
+        (RewindModeChoice::FilesOnly, "files_only"),
+    ] {
+        let params = rewind_execute_params("sess-1", 3, mode);
+        assert_eq!(j(&params, "sessionId"), "sess-1");
+        assert_eq!(j(&params, "targetPromptIndex"), 3);
+        assert_eq!(j(&params, "force"), true);
+        assert_eq!(j(&params, "mode"), wire);
+    }
 }
 #[tokio::test]
 async fn rewind_points_are_asked_only_after_the_cancel_is_answered() {

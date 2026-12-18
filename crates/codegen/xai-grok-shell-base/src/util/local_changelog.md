@@ -1,3 +1,7 @@
+# Grok Local 0.12.1
+
+- /rewind picker gains file undo: the confirm step now offers the rewind mode — Conversation and files (the full rewind, listed first), Conversation only, or Files only — and executes the chosen mode. Before, the picker hardcoded conversation-only, so file changes were never reverted from the TUI even though the shell supported the other modes. "Don't ask again" still turns the confirm step off, and with it off a picker selection now runs the full rewind. A files-only rewind leaves the conversation and its scrollback untouched, and the completion message reports what was actually reverted (conversation, files, or both).
+
 # Grok Local 0.12.0
 
 - HTML session export (FreeHand port): `grok-local export <session-id> --format html` writes a single self-contained HTML file of the session transcript — same User / Assistant / Tools sectioning as the Markdown export, inline CSS with light and dark schemes, no scripts, no external resources. Transcript content is escaped end-to-end and raw HTML inside a transcript renders as text, so an exported file can be shared or archived without carrying live markup from the conversation. Default Markdown export unchanged.

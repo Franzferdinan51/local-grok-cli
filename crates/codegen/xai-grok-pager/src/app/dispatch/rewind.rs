@@ -1,4 +1,4 @@
-//! Conversation rewind dispatchers and prompt-entry lookup helpers.
+//! Rewind dispatchers and prompt-entry lookup helpers.
 
 use super::ctx::NO_SESSION_NOTICE;
 use crate::app::actions::Effect;
@@ -224,7 +224,11 @@ pub(super) fn dispatch_rewind_cancel_offer(app: &mut AppView) -> Vec<Effect> {
     }]
 }
 
-pub(super) fn dispatch_rewind_confirm(app: &mut AppView, target: usize) -> Vec<Effect> {
+pub(super) fn dispatch_rewind_confirm(
+    app: &mut AppView,
+    target: usize,
+    mode: crate::views::rewind::RewindModeChoice,
+) -> Vec<Effect> {
     let ActiveView::Agent(id) = app.active_view else {
         return vec![];
     };
@@ -237,12 +241,16 @@ pub(super) fn dispatch_rewind_confirm(app: &mut AppView, target: usize) -> Vec<E
         .map(|s| s.anchor_entry_idx)
         .unwrap_or(0);
     let draft = agent.rewind_state.take().and_then(|s| s.stashed_draft);
-    enter_executing(agent, id, target, anchor, draft)
+    enter_executing(agent, id, target, anchor, draft, mode)
 }
 
 /// "Yes, and don't ask again": quiet-persist confirm-before-rewind off, then execute.
 /// No settings checkmark toast; success/toast comes from the rewind itself.
-pub(super) fn dispatch_rewind_confirm_never_ask(app: &mut AppView, target: usize) -> Vec<Effect> {
+pub(super) fn dispatch_rewind_confirm_never_ask(
+    app: &mut AppView,
+    target: usize,
+    mode: crate::views::rewind::RewindModeChoice,
+) -> Vec<Effect> {
     let mut effects = Vec::new();
     let prev = app.current_ui.confirm_before_rewind_enabled();
     if prev {
@@ -254,7 +262,7 @@ pub(super) fn dispatch_rewind_confirm_never_ask(app: &mut AppView, target: usize
             rollback_value: crate::settings::SettingValue::Bool(true),
         });
     }
-    effects.extend(dispatch_rewind_confirm(app, target));
+    effects.extend(dispatch_rewind_confirm(app, target, mode));
     effects
 }
 
@@ -284,6 +292,7 @@ fn enter_executing(
     target: usize,
     anchor: usize,
     draft: Option<StashedPrompt>,
+    mode: crate::views::rewind::RewindModeChoice,
 ) -> Vec<Effect> {
     let Some(session_id) = agent.session.session_id.clone() else {
         if let Some(d) = draft {
@@ -305,10 +314,13 @@ fn enter_executing(
         agent_id,
         session_id,
         target_prompt_index: target,
+        mode,
     }]
 }
 
-/// When `confirm` is true, open the confirm dialog for any target; otherwise execute immediately.
+/// When `confirm` is true, open the confirm dialog (where the user picks the rewind
+/// mode) for any target; otherwise execute immediately as a full rewind
+/// (conversation + files) — the mode the picker would have offered first.
 fn begin_rewind(
     agent: &mut crate::app::agent_view::AgentView,
     agent_id: AgentId,
@@ -331,7 +343,32 @@ fn begin_rewind(
         });
         return vec![];
     }
-    enter_executing(agent, agent_id, target, anchor, draft)
+    enter_executing(
+        agent,
+        agent_id,
+        target,
+        anchor,
+        draft,
+        crate::views::rewind::RewindModeChoice::All,
+    )
+}
+
+/// User-facing summary of a completed rewind, worded by the mode the shell reports back.
+fn rewind_success_message(response: &crate::views::rewind::RewindResponse) -> String {
+    let files = response.reverted_files.len();
+    match response.mode.as_deref() {
+        Some("files_only") => match files {
+            0 => "Reverted files".to_string(),
+            1 => "Reverted 1 file".to_string(),
+            n => format!("Reverted {n} files"),
+        },
+        Some("all") => match files {
+            0 => "Reverted conversation".to_string(),
+            1 => "Reverted conversation and 1 file".to_string(),
+            n => format!("Reverted conversation and {n} files"),
+        },
+        _ => "Reverted conversation".to_string(),
+    }
 }
 
 pub(super) fn dispatch_rewind_success(
@@ -363,26 +400,29 @@ pub(super) fn dispatch_rewind_success(
     let target = response.target_prompt_index;
     let stashed_draft = agent.rewind_state.take().and_then(|s| s.stashed_draft);
 
-    // The summary describes turns the rewind just removed (the shell clears its persisted copy on the same branch)
-    // Bump gen so a late SessionMetaFromDisk hydrate cannot restore the pre-rewind summary.json value into the cleared field
-    agent.set_last_turn_summary(None);
-    let target_idx = find_user_prompt_entry_for_shell_index(&agent.scrollback, target);
-    if let Some(anchor_idx) = target_idx {
-        let removed = agent.scrollback.remove_from(anchor_idx);
-        // Explicit drop BEFORE the purge: the rewound tail must be freed for the release below to return its pages
-        // (Entries and their render caches are potentially most of a long transcript.)
-        drop(removed);
-        crate::memory_release::release_retained_memory("rewind-truncate");
+    // A files-only rewind leaves the conversation exactly as it is: no summary clear,
+    // no scrollback truncation, no prompt restore — only the result is reported.
+    let files_only = response.mode.as_deref() == Some("files_only");
+    if !files_only {
+        // The summary describes turns the rewind just removed (the shell clears its persisted copy on the same branch)
+        // Bump gen so a late SessionMetaFromDisk hydrate cannot restore the pre-rewind summary.json value into the cleared field
+        agent.set_last_turn_summary(None);
+        let target_idx = find_user_prompt_entry_for_shell_index(&agent.scrollback, target);
+        if let Some(anchor_idx) = target_idx {
+            let removed = agent.scrollback.remove_from(anchor_idx);
+            // Explicit drop BEFORE the purge: the rewound tail must be freed for the release below to return its pages
+            // (Entries and their render caches are potentially most of a long transcript.)
+            drop(removed);
+            crate::memory_release::release_retained_memory("rewind-truncate");
+        }
     }
 
-    const MSG: &str = "Reverted conversation";
+    let msg = rewind_success_message(&response);
     if app.screen_mode.is_minimal() {
         // Minimal has no toast area and can't erase committed lines, so the confirmation stays in scrollback there
-        agent
-            .scrollback
-            .push_block(RenderBlock::system(MSG.to_string()));
+        agent.scrollback.push_block(RenderBlock::system(msg));
     } else {
-        agent.show_toast(MSG);
+        agent.show_toast(&msg);
     }
 
     if let Some(ref prompt_text) = response.prompt_text {

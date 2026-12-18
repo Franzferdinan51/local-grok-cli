@@ -1630,8 +1630,10 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::RewindPickerSelect(prompt_index) => {
             dispatch_rewind_picker_select(app, prompt_index)
         }
-        Action::RewindConfirm(target) => dispatch_rewind_confirm(app, target),
-        Action::RewindConfirmNeverAsk(target) => dispatch_rewind_confirm_never_ask(app, target),
+        Action::RewindConfirm(target, mode) => dispatch_rewind_confirm(app, target, mode),
+        Action::RewindConfirmNeverAsk(target, mode) => {
+            dispatch_rewind_confirm_never_ask(app, target, mode)
+        }
         Action::RewindCancelOffer => dispatch_rewind_cancel_offer(app),
         Action::RewindDismiss => dispatch_rewind_dismiss(app),
         Action::RewindDismissError => dispatch_rewind_dismiss_error(app),

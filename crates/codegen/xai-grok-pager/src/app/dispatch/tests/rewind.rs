@@ -310,6 +310,7 @@ fn picker_select_nonzero_target_executes_immediately_when_confirm_off() {
             effects.first(),
             Some(Effect::RewindExecute {
                 target_prompt_index: 1,
+                mode: crate::views::rewind::RewindModeChoice::All,
                 ..
             })
         ),
@@ -384,7 +385,7 @@ fn picker_select_target_zero_opens_confirm() {
     ));
 }
 
-/// Confirm Yes executes conversation-only rewind.
+/// Confirming the primary choice executes a full rewind (conversation + files).
 #[test]
 fn confirm_yes_executes_rewind() {
     let mut app = app_with_two_turns();
@@ -407,12 +408,16 @@ fn confirm_yes_executes_rewind() {
         }
     ));
 
-    let effects = dispatch(Action::RewindConfirm(1), &mut app);
+    let effects = dispatch(
+        Action::RewindConfirm(1, crate::views::rewind::RewindModeChoice::All),
+        &mut app,
+    );
     assert!(
         matches!(
             effects.first(),
             Some(Effect::RewindExecute {
                 target_prompt_index: 1,
+                mode: crate::views::rewind::RewindModeChoice::All,
                 ..
             })
         ),
@@ -443,7 +448,10 @@ fn confirm_never_ask_persists_setting_off_and_executes() {
     );
     dispatch(Action::RewindPickerSelect(1), &mut app);
 
-    let effects = dispatch(Action::RewindConfirmNeverAsk(1), &mut app);
+    let effects = dispatch(
+        Action::RewindConfirmNeverAsk(1, crate::views::rewind::RewindModeChoice::All),
+        &mut app,
+    );
     assert!(
         effects.iter().any(|e| matches!(
             e,
@@ -460,6 +468,7 @@ fn confirm_never_ask_persists_setting_off_and_executes() {
             e,
             Effect::RewindExecute {
                 target_prompt_index: 1,
+                mode: crate::views::rewind::RewindModeChoice::All,
                 ..
             }
         )),
@@ -845,5 +854,109 @@ fn fallback_path_returns_correct_idx_when_prompt_index_is_none() {
     assert_eq!(
         find_user_prompt_entry_for_shell_index(&sb, 2),
         Some(charlie_idx)
+    );
+}
+/// Confirming the conversation-only choice executes with that mode.
+#[test]
+fn confirm_conversation_only_choice_executes_with_that_mode() {
+    let mut app = app_with_two_turns();
+    let id = AgentId(0);
+
+    dispatch(Action::RewindShowPicker, &mut app);
+    dispatch(
+        Action::TaskComplete(TaskResult::RewindPointsLoaded {
+            agent_id: id,
+            points: vec![rewind_point(1), rewind_point(0)],
+        }),
+        &mut app,
+    );
+    dispatch(Action::RewindPickerSelect(1), &mut app);
+
+    let effects = dispatch(
+        Action::RewindConfirm(1, crate::views::rewind::RewindModeChoice::ConversationOnly),
+        &mut app,
+    );
+    assert!(
+        matches!(
+            effects.first(),
+            Some(Effect::RewindExecute {
+                target_prompt_index: 1,
+                mode: crate::views::rewind::RewindModeChoice::ConversationOnly,
+                ..
+            })
+        ),
+        "got {effects:?}"
+    );
+}
+
+/// A files-only success leaves the conversation (and its scrollback) untouched
+/// and reports the reverted files instead of a conversation revert.
+#[test]
+fn files_only_success_keeps_conversation_and_reports_files() {
+    let mut app = app_with_two_turns();
+    let id = AgentId(0);
+    let len_before = agent_ref(&app, id).scrollback.len();
+
+    dispatch(
+        Action::TaskComplete(TaskResult::RewindExecuteComplete {
+            agent_id: id,
+            response: crate::views::rewind::RewindResponse {
+                success: true,
+                target_prompt_index: 1,
+                reverted_files: vec!["proof.txt".into()],
+                clean_files: vec![],
+                conflicts: vec![],
+                error: None,
+                mode: Some("files_only".into()),
+                prompt_text: None,
+            },
+        }),
+        &mut app,
+    );
+
+    let agent = agent_ref(&app, id);
+    assert_eq!(
+        agent.scrollback.len(),
+        len_before,
+        "files-only rewind must not truncate the conversation"
+    );
+    assert_eq!(
+        agent.toast.as_ref().map(|(m, _)| m.as_str()),
+        Some("Reverted 1 file")
+    );
+}
+
+/// A full (all) success still truncates the conversation and reports both halves.
+#[test]
+fn all_success_reports_conversation_and_files() {
+    let mut app = app_with_two_turns();
+    let id = AgentId(0);
+    let len_before = agent_ref(&app, id).scrollback.len();
+
+    dispatch(
+        Action::TaskComplete(TaskResult::RewindExecuteComplete {
+            agent_id: id,
+            response: crate::views::rewind::RewindResponse {
+                success: true,
+                target_prompt_index: 1,
+                reverted_files: vec!["a.txt".into(), "b.txt".into()],
+                clean_files: vec![],
+                conflicts: vec![],
+                error: None,
+                mode: Some("all".into()),
+                prompt_text: Some("turn 1".into()),
+            },
+        }),
+        &mut app,
+    );
+
+    let agent = agent_ref(&app, id);
+    assert!(
+        agent.scrollback.len() < len_before,
+        "full rewind still truncates the conversation tail"
+    );
+    assert_eq!(
+        agent.toast.as_ref().map(|(m, _)| m.as_str()),
+        Some("Reverted conversation and 2 files")
     );
 }

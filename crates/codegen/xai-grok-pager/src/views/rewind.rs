@@ -53,6 +53,28 @@ pub struct RewindConflictInfo {
     pub conflict_type: String,
 }
 
+/// Which parts of the session a rewind rolls back, as chosen in the picker
+/// confirm step. Wire strings match the shell's `RewindMode` serde names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewindModeChoice {
+    /// Conversation and files (the full rewind).
+    All,
+    /// Conversation only; files stay as they are.
+    ConversationOnly,
+    /// Files only; the conversation stays as it is.
+    FilesOnly,
+}
+
+impl RewindModeChoice {
+    pub fn wire_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::ConversationOnly => "conversation_only",
+            Self::FilesOnly => "files_only",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RewindPhase {
     Loading,
@@ -63,7 +85,7 @@ pub enum RewindPhase {
     CancelOffer {
         active_idx: usize,
     },
-    /// Confirm before executing a conversation-only rewind.
+    /// Confirm before executing a rewind; the user picks the rewind mode here.
     Confirm {
         target_prompt_index: usize,
         active_idx: usize,
@@ -104,9 +126,9 @@ pub enum RewindInput {
     Dismissed,
     CancelTurnThenProceed,
     DismissError,
-    Confirm(usize),
-    /// Execute this rewind and turn off confirm-before-rewind.
-    ConfirmNeverAsk(usize),
+    Confirm(usize, RewindModeChoice),
+    /// Execute this rewind (in the given mode) and turn off confirm-before-rewind.
+    ConfirmNeverAsk(usize, RewindModeChoice),
     PickerSelect(usize),
     MoveUp,
     MoveDown,
@@ -115,8 +137,9 @@ pub enum RewindInput {
 }
 
 const CANCEL_OFFER_OPTIONS: usize = 2;
-/// Yes / Yes, and don't ask again / No.
-const CONFIRM_OPTIONS: usize = 3;
+/// Conversation+files / Conversation only / Files only /
+/// Conversation+files and don't ask again / No.
+const CONFIRM_OPTIONS: usize = 5;
 
 pub fn handle_rewind_key(state: &RewindState, key: &KeyEvent) -> RewindInput {
     if key.kind == crossterm::event::KeyEventKind::Release {
@@ -149,9 +172,17 @@ pub fn handle_rewind_key(state: &RewindState, key: &KeyEvent) -> RewindInput {
             target_prompt_index,
             ..
         } => match key.code {
-            KeyCode::Char('y') => RewindInput::Confirm(*target_prompt_index),
+            KeyCode::Char('y') => RewindInput::Confirm(*target_prompt_index, RewindModeChoice::All),
+            KeyCode::Char('c') => {
+                RewindInput::Confirm(*target_prompt_index, RewindModeChoice::ConversationOnly)
+            }
+            KeyCode::Char('f') => {
+                RewindInput::Confirm(*target_prompt_index, RewindModeChoice::FilesOnly)
+            }
             KeyCode::Char('n') => RewindInput::Dismissed,
-            KeyCode::Char('a') => RewindInput::ConfirmNeverAsk(*target_prompt_index),
+            KeyCode::Char('a') => {
+                RewindInput::ConfirmNeverAsk(*target_prompt_index, RewindModeChoice::All)
+            }
             KeyCode::Char('j') | KeyCode::Down => RewindInput::MoveDown,
             KeyCode::Char('k') | KeyCode::Up => RewindInput::MoveUp,
             KeyCode::Enter => RewindInput::ConfirmCursor,
@@ -203,8 +234,10 @@ pub fn confirm_cursor(phase: &RewindPhase) -> RewindInput {
             active_idx,
             ..
         } => match active_idx {
-            0 => RewindInput::Confirm(*target_prompt_index),
-            1 => RewindInput::ConfirmNeverAsk(*target_prompt_index),
+            0 => RewindInput::Confirm(*target_prompt_index, RewindModeChoice::All),
+            1 => RewindInput::Confirm(*target_prompt_index, RewindModeChoice::ConversationOnly),
+            2 => RewindInput::Confirm(*target_prompt_index, RewindModeChoice::FilesOnly),
+            3 => RewindInput::ConfirmNeverAsk(*target_prompt_index, RewindModeChoice::All),
             _ => RewindInput::Dismissed,
         },
         _ => RewindInput::Consumed,
@@ -237,6 +270,8 @@ pub fn rewind_row_at(phase: &RewindPhase, area: Rect, col: u16, row: u16) -> Opt
             Some(0) => Some(0),
             Some(1) => Some(1),
             Some(2) => Some(2),
+            Some(3) => Some(3),
+            Some(4) => Some(4),
             _ => None,
         },
         RewindPhase::Error { .. } => {
@@ -312,7 +347,7 @@ pub fn rewind_overlay_height(phase: &RewindPhase, screen_h: u16) -> u16 {
         }
         RewindPhase::CancelOffer { .. } => 5,
         RewindPhase::Executing { .. } => 2,
-        RewindPhase::Confirm { .. } => 5,
+        RewindPhase::Confirm { .. } => 7,
         RewindPhase::Error { .. } => 4,
     };
     content + 1
@@ -450,7 +485,7 @@ pub fn render_rewind_overlay(buf: &mut Buffer, area: Rect, phase: &RewindPhase, 
         } => {
             let mut y = area.y + 1;
             let preview_text = prompt_preview.as_deref().unwrap_or("this turn");
-            let prefix = "Rewind conversation to \u{201C}";
+            let prefix = "Rewind to \u{201C}";
             let suffix = "\u{201D}?";
             let chrome = prefix.chars().count() + suffix.chars().count();
             let max_preview = (content_w as usize).saturating_sub(chrome + 1);
@@ -477,7 +512,7 @@ pub fn render_rewind_overlay(buf: &mut Buffer, area: Rect, phase: &RewindPhase, 
                 y,
                 content_w,
                 'y',
-                "Yes",
+                "Conversation and files",
                 *active_idx == 0,
                 focused,
                 &theme,
@@ -488,9 +523,33 @@ pub fn render_rewind_overlay(buf: &mut Buffer, area: Rect, phase: &RewindPhase, 
                 content_x,
                 y,
                 content_w,
-                'a',
-                "Yes, and don't ask again",
+                'c',
+                "Conversation only",
                 *active_idx == 1,
+                focused,
+                &theme,
+            );
+            y += 1;
+            render_radio_row(
+                buf,
+                content_x,
+                y,
+                content_w,
+                'f',
+                "Files only",
+                *active_idx == 2,
+                focused,
+                &theme,
+            );
+            y += 1;
+            render_radio_row(
+                buf,
+                content_x,
+                y,
+                content_w,
+                'a',
+                "Conversation and files, and don't ask again",
+                *active_idx == 3,
                 focused,
                 &theme,
             );
@@ -502,7 +561,7 @@ pub fn render_rewind_overlay(buf: &mut Buffer, area: Rect, phase: &RewindPhase, 
                 content_w,
                 'n',
                 "No",
-                *active_idx == 2,
+                *active_idx == 4,
                 focused,
                 &theme,
             );
@@ -688,7 +747,9 @@ mod tests {
         assert_eq!(rewind_row_at(&phase, area(), 5, 2), Some(0));
         assert_eq!(rewind_row_at(&phase, area(), 5, 3), Some(1));
         assert_eq!(rewind_row_at(&phase, area(), 5, 4), Some(2));
-        assert_eq!(rewind_row_at(&phase, area(), 5, 5), None);
+        assert_eq!(rewind_row_at(&phase, area(), 5, 5), Some(3));
+        assert_eq!(rewind_row_at(&phase, area(), 5, 6), Some(4));
+        assert_eq!(rewind_row_at(&phase, area(), 5, 7), None);
     }
 
     #[test]
@@ -743,7 +804,7 @@ mod tests {
         }
         set_rewind_cursor(&mut confirm, 99);
         if let RewindPhase::Confirm { active_idx, .. } = confirm {
-            assert_eq!(active_idx, 2);
+            assert_eq!(active_idx, 4);
         } else {
             panic!("expected confirm");
         }
@@ -772,22 +833,42 @@ mod tests {
         };
         assert!(matches!(
             rewind_activate(&confirm_go),
-            RewindInput::Confirm(4)
+            RewindInput::Confirm(4, RewindModeChoice::All)
         ));
 
-        let confirm_never = RewindPhase::Confirm {
+        let confirm_convo_only = RewindPhase::Confirm {
             target_prompt_index: 4,
             active_idx: 1,
             prompt_preview: None,
         };
         assert!(matches!(
+            rewind_activate(&confirm_convo_only),
+            RewindInput::Confirm(4, RewindModeChoice::ConversationOnly)
+        ));
+
+        let confirm_files_only = RewindPhase::Confirm {
+            target_prompt_index: 4,
+            active_idx: 2,
+            prompt_preview: None,
+        };
+        assert!(matches!(
+            rewind_activate(&confirm_files_only),
+            RewindInput::Confirm(4, RewindModeChoice::FilesOnly)
+        ));
+
+        let confirm_never = RewindPhase::Confirm {
+            target_prompt_index: 4,
+            active_idx: 3,
+            prompt_preview: None,
+        };
+        assert!(matches!(
             rewind_activate(&confirm_never),
-            RewindInput::ConfirmNeverAsk(4)
+            RewindInput::ConfirmNeverAsk(4, RewindModeChoice::All)
         ));
 
         let confirm_no = RewindPhase::Confirm {
             target_prompt_index: 4,
-            active_idx: 2,
+            active_idx: 4,
             prompt_preview: None,
         };
         assert!(matches!(
@@ -801,7 +882,15 @@ mod tests {
         let state = confirm_state();
         assert!(matches!(
             handle_rewind_key(&state, &key(KeyCode::Char('y'))),
-            RewindInput::Confirm(3)
+            RewindInput::Confirm(3, RewindModeChoice::All)
+        ));
+        assert!(matches!(
+            handle_rewind_key(&state, &key(KeyCode::Char('c'))),
+            RewindInput::Confirm(3, RewindModeChoice::ConversationOnly)
+        ));
+        assert!(matches!(
+            handle_rewind_key(&state, &key(KeyCode::Char('f'))),
+            RewindInput::Confirm(3, RewindModeChoice::FilesOnly)
         ));
         assert!(matches!(
             handle_rewind_key(&state, &key(KeyCode::Char('n'))),
@@ -809,8 +898,18 @@ mod tests {
         ));
         assert!(matches!(
             handle_rewind_key(&state, &key(KeyCode::Char('a'))),
-            RewindInput::ConfirmNeverAsk(3)
+            RewindInput::ConfirmNeverAsk(3, RewindModeChoice::All)
         ));
+    }
+
+    #[test]
+    fn mode_choice_wire_strings_match_shell_serde() {
+        assert_eq!(RewindModeChoice::All.wire_str(), "all");
+        assert_eq!(
+            RewindModeChoice::ConversationOnly.wire_str(),
+            "conversation_only"
+        );
+        assert_eq!(RewindModeChoice::FilesOnly.wire_str(), "files_only");
     }
 
     #[test]
