@@ -292,8 +292,14 @@ pub(crate) fn catalog_from_lm_studio_json_with_key(
 pub(crate) fn fetch_local_inference_catalog(
     endpoints: &EndpointsConfig,
 ) -> Option<IndexMap<String, ModelEntry>> {
-    let base = endpoints.resolve_inference_base_url();
-    if !crate::agent::config::is_local_inference_url(&base) {
+    fetch_catalog_for_base(&endpoints.resolve_inference_base_url())
+}
+
+/// Blocking GET of LM Studio's model list for one inference base URL.
+/// `None` if the base is not a local inference URL, the server is down,
+/// or the catalog comes back empty.
+pub(crate) fn fetch_catalog_for_base(base: &str) -> Option<IndexMap<String, ModelEntry>> {
+    if !crate::agent::config::is_local_inference_url(base) {
         return None;
     }
     let origin = base.trim_end_matches('/');
@@ -333,6 +339,21 @@ pub(crate) fn fetch_local_inference_catalog(
     }
     tracing::warn!(base = %base, "LM Studio returned no chat models");
     None
+}
+
+/// The context window a LIVE LM Studio catalog read assigns to one
+/// model: a fresh, cache-bypassing fetch at `inference_base`, so the
+/// answer reflects the instance loaded right now (its
+/// `loaded_context_length` when loaded), not the snapshot a session
+/// started from. `None` when the base is not local, the server is
+/// down, or the model is not in the catalog. Blocking — call from a
+/// blocking context.
+pub(crate) fn fresh_context_window_for_model(
+    inference_base: &str,
+    model_id: &str,
+) -> Option<NonZeroU64> {
+    let catalog = fetch_catalog_for_base(inference_base)?;
+    catalog.get(model_id).map(|entry| entry.info.context_window)
 }
 
 /// Blocking GET of LM Studio's decision-model ids (the D1 family).
@@ -455,6 +476,48 @@ mod tests {
         // And the catalog entry carries the effective window.
         let entry = entry_for_discovered(by_id("loaded-at-128k"), "http://127.0.0.1:1234/v1", None);
         assert_eq!(entry.info.context_window.get(), 128000);
+    }
+
+    #[test]
+    fn catalog_entry_uses_loaded_length_for_256k_instance() {
+        // The 2026-12-21 field shape: a 1M-max model loaded at 256K.
+        // The catalog entry must carry 256000 — the number the meter,
+        // the auto-compact gate, and limit messaging all read.
+        let body = serde_json::json!({
+            "data": [
+                {"id": "big-splash", "type": "vlm", "state": "loaded",
+                 "max_context_length": 1048576, "loaded_context_length": 256000}
+            ]
+        });
+        let catalog = catalog_from_lm_studio_json(&body, "http://127.0.0.1:1234/v1");
+        assert_eq!(
+            catalog
+                .get("big-splash")
+                .expect("entry present")
+                .info
+                .context_window
+                .get(),
+            256000
+        );
+        // The same model before it is loaded: the payload carries no
+        // loaded length, so the entry keeps the max — the stale value
+        // a session must heal away once the model is actually serving.
+        let body = serde_json::json!({
+            "data": [
+                {"id": "big-splash", "type": "vlm", "state": "not-loaded",
+                 "max_context_length": 1048576}
+            ]
+        });
+        let catalog = catalog_from_lm_studio_json(&body, "http://127.0.0.1:1234/v1");
+        assert_eq!(
+            catalog
+                .get("big-splash")
+                .expect("entry present")
+                .info
+                .context_window
+                .get(),
+            1048576
+        );
     }
 
     #[test]

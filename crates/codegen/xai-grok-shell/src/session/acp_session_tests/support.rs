@@ -1299,5 +1299,6 @@ pub(crate) fn test_compaction_config(
         prefire: crate::session::compaction_config::PrefireState::default(),
         prefix_released: std::sync::atomic::AtomicBool::new(false),
         cancel: Default::default(),
+        local_window_heal_attempt: std::cell::RefCell::new(None),
     }
 }

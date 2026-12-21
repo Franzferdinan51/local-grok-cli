@@ -424,6 +424,26 @@ fn error_text_fallback_window(estimated_total: u64, session_window: u64) -> Opti
     }
 }
 
+/// Decide whether a fresh local-catalog window replaces the
+/// session's. The local catalog is the same source the session window
+/// came from at startup, so a difference in EITHER direction is
+/// adopted: a model loaded after the snapshot at a smaller context
+/// must shrink the window (the 2026-12-21 failure — a 1048576
+/// snapshot against a 256000 loaded instance), and a reload at a
+/// larger context must grow it. Blocked when the user owns the
+/// window (debug override or a stored context-window selection), and
+/// a zero/absent fresh value never replaces a real one.
+pub(crate) fn healed_context_window(
+    current: u64,
+    fresh: Option<u64>,
+    user_fixed: bool,
+) -> Option<u64> {
+    if user_fixed {
+        return None;
+    }
+    fresh.filter(|f| *f > 0 && *f != current)
+}
+
 /// The "always fits" lossy summarization budget (~70% of window, minus tool definitions); shared by the ladder's Lossy step and the cold Lossy start.
 fn lossy_input_budget(context_window: u64, tool_tokens: u64) -> u64 {
     (context_window.saturating_mul(7) / 10).saturating_sub(tool_tokens)
@@ -2250,6 +2270,7 @@ impl SessionActor {
         {
             return None;
         }
+        self.maybe_heal_local_context_window().await;
         let sampling_cfg = self.chat_state_handle.get_sampling_config().await;
         let context_window = sampling_cfg.as_ref().map(|c| c.context_window)?;
         let cw = context_window.get();

@@ -1,5 +1,10 @@
 [
   {
+    "category": "fix",
+    "description": "Sessions against a local LM Studio model now re-check the model's real loaded context window as the session runs, instead of trusting the snapshot taken when the session started. If the model was loaded after that snapshot, or reloaded at a different size, the session window self-corrects to the loaded length in either direction. Before, a session could keep the catalog maximum (for example 1048576) for a model loaded at 256000: the context meter showed a tiny percentage while the backend enforced the smaller window, the session hit the context limit at a displayed ~12%, and auto-compact fired far too early. A context window set explicitly in config is never overridden.",
+    "breaking_change": false
+  },
+  {
     "category": "feature",
     "description": "The /rewind picker can now undo file changes, not just the conversation. The picker's confirm step offers the mode — Conversation and files (the full rewind, listed first), Conversation only, or Files only — and the chosen mode is what gets executed; before, the picker hardcoded conversation-only, so files were never reverted from the TUI even though the shell supported the other modes. \"Don't ask again\" still turns the confirm step off, and with it off a picker selection now runs the full rewind. A files-only rewind leaves the conversation and its scrollback untouched, and the completion message reports what was actually reverted (conversation, files, or both).",
     "breaking_change": false

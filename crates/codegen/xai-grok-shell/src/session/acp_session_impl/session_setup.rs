@@ -563,6 +563,103 @@ impl SessionActor {
         self.chat_state_handle
             .update_sampling_config(updated_config);
     }
+    /// Heal a stale LM Studio context window from a live catalog read.
+    ///
+    /// A session's window is resolved from the catalog snapshot taken
+    /// when the process started. If the model was not loaded at that
+    /// moment, its entry carries the catalog MAX (a 1M-max model
+    /// snapshotted at 1048576) — and nothing ever corrected it: the
+    /// local catalog is not re-read, and the response-header path
+    /// refuses downgrades. Load the model afterwards at its real
+    /// context (256000) and the session still meters and
+    /// auto-compacts against 1048576, sailing past the loaded limit
+    /// until the engine itself rejects a prompt (2026-12-21: a
+    /// 298,210-token prompt against the engine's 255,999 cap, in a
+    /// session whose own meter read ~128K of 1M).
+    ///
+    /// For a local LM Studio model, re-read the live catalog at most
+    /// once per cooldown per model and adopt its window in either
+    /// direction — the catalog is the same source the session window
+    /// originally came from. Skipped when the user owns the window
+    /// (debug override or a stored context-window selection), for
+    /// non-local models, and for config-defined models (their
+    /// configured window stands).
+    pub(crate) async fn maybe_heal_local_context_window(&self) {
+        let Some(cfg) = self.chat_state_handle.get_sampling_config().await else {
+            return;
+        };
+        if self.compaction.context_window_override.is_some()
+            || crate::session::handle::load_context_window_selection(
+                &self.compaction.context_window_selection,
+            )
+            .is_some()
+        {
+            return;
+        }
+        if !crate::agent::config::is_local_inference_url(&cfg.base_url) {
+            return;
+        }
+        let is_lm_studio_entry = self
+            .models_manager
+            .models()
+            .get(&cfg.model)
+            .is_some_and(|e| e.info.model_family.as_deref() == Some("lm-studio"));
+        if !is_lm_studio_entry {
+            return;
+        }
+        {
+            let attempt = self.compaction.local_window_heal_attempt.borrow();
+            if let Some((model, at)) = attempt.as_ref()
+                && model == &cfg.model
+                && at.elapsed() < std::time::Duration::from_secs(15)
+            {
+                return;
+            }
+        }
+        *self.compaction.local_window_heal_attempt.borrow_mut() =
+            Some((cfg.model.clone(), std::time::Instant::now()));
+        let base_url = cfg.base_url.clone();
+        let model_id = cfg.model.clone();
+        let fresh = tokio::task::spawn_blocking(move || {
+            crate::agent::remote_config::fresh_context_window_for_model(&base_url, &model_id)
+        })
+        .await
+        .ok()
+        .flatten();
+        // Re-read: the config may have moved (model switch) mid-fetch.
+        let Some(current) = self.chat_state_handle.get_sampling_config().await else {
+            return;
+        };
+        if current.model != cfg.model {
+            return;
+        }
+        let user_fixed = self.compaction.context_window_override.is_some()
+            || crate::session::handle::load_context_window_selection(
+                &self.compaction.context_window_selection,
+            )
+            .is_some();
+        let Some(new_window) = compaction::healed_context_window(
+            current.context_window.get(),
+            fresh.map(|w| w.get()),
+            user_fixed,
+        ) else {
+            return;
+        };
+        let Some(new_window) = std::num::NonZeroU64::new(new_window) else {
+            return;
+        };
+        tracing::info!(
+            model = %current.model,
+            old_context_window = current.context_window.get(),
+            new_context_window = new_window.get(),
+            "Context window healed from live LM Studio catalog"
+        );
+        self.chat_state_handle
+            .update_sampling_config(xai_grok_sampling_types::SamplingConfig {
+                context_window: new_window,
+                ..current
+            });
+    }
     /// Uses a kept selection once the catalog lists it, as after a resume without a catalog.
     pub(super) async fn apply_supported_context_window_selection(&self) {
         let Some(selection) = crate::session::handle::load_context_window_selection(

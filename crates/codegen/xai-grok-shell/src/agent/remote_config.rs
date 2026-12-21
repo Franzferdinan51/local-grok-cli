@@ -10,7 +10,7 @@ mod resolution;
 pub mod settings_get;
 pub(crate) mod task_model_policy;
 
-pub(crate) use lm_studio::catalog_from_lm_studio_json;
+pub(crate) use lm_studio::{catalog_from_lm_studio_json, fresh_context_window_for_model};
 pub(crate) use model_fetch_auth::{
     ModelFetchAuth, external_provider_auth, models_fetch_enabled, task_model_error_for_catalog,
 };

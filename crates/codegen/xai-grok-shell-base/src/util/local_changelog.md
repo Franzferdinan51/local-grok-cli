@@ -1,3 +1,7 @@
+# Grok Local 0.12.2
+
+- Context window now tracks the model's real loaded size: sessions re-read the local LM Studio catalog as they run and adopt the loaded context length (in either direction) when it differs from the session-start snapshot. Before, a model loaded after the snapshot kept the catalog maximum (for example 1048576 for a 256000 load), so the meter showed ~12% while the backend enforced 256000, the session hit the context limit, and auto-compact fired far too early. A context window set explicitly in config is never overridden.
+
 # Grok Local 0.12.1
 
 - /rewind picker gains file undo: the confirm step now offers the rewind mode — Conversation and files (the full rewind, listed first), Conversation only, or Files only — and executes the chosen mode. Before, the picker hardcoded conversation-only, so file changes were never reverted from the TUI even though the shell supported the other modes. "Don't ask again" still turns the confirm step off, and with it off a picker selection now runs the full rewind. A files-only rewind leaves the conversation and its scrollback untouched, and the completion message reports what was actually reverted (conversation, files, or both).

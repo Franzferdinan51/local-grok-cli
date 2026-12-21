@@ -6,7 +6,9 @@ fn at<T>(xs: &[T], i: usize) -> &T {
     x
 }
 use super::super::*;
-use super::{AutoCompactTriggerInfo, SuppressReason, error_text_fallback_window};
+use super::{
+    AutoCompactTriggerInfo, SuppressReason, error_text_fallback_window, healed_context_window,
+};
 use crate::session::SwitchContextWindow;
 use crate::session::acp_session::McpReminderMode;
 use crate::terminal::AsyncTerminalRunner;
@@ -2157,4 +2159,29 @@ fn error_text_fallback_floor_allows_genuine_overflow() {
     // 75,620 against the REAL 128,000 loaded window is 59%: compact.
     assert_eq!(error_text_fallback_window(75_620, 128_000), Some(128_000));
     assert_eq!(error_text_fallback_window(200_000, 100_000), Some(100_000));
+}
+
+#[test]
+fn healed_window_adopts_the_loaded_length_in_either_direction() {
+    // The 2026-12-21 failure shape: snapshot window 1048576 (the
+    // catalog max, taken while the model was not loaded), live
+    // catalog now reporting the loaded instance's 256000.
+    assert_eq!(
+        healed_context_window(1_048_576, Some(256_000), false),
+        Some(256_000),
+        "a model loaded after the snapshot at a smaller context shrinks the window"
+    );
+    // A reload at a larger context grows it back.
+    assert_eq!(
+        healed_context_window(256_000, Some(1_048_576), false),
+        Some(1_048_576)
+    );
+    // No difference, no heal.
+    assert_eq!(healed_context_window(256_000, Some(256_000), false), None);
+    // A failed/absent live read never touches the window.
+    assert_eq!(healed_context_window(256_000, None, false), None);
+    assert_eq!(healed_context_window(256_000, Some(0), false), None);
+    // The user's own window (override / stored selection) is never
+    // healed over.
+    assert_eq!(healed_context_window(1_048_576, Some(256_000), true), None);
 }

@@ -182,6 +182,12 @@ pub(crate) struct CompactionConfig {
     pub prefix_released: AtomicBool,
     /// User/stop cancel for the current compact generation.
     pub cancel: CompactCancelGate,
+    /// Last context-window heal attempt for a local (LM Studio) model:
+    /// (model slug, when). Bounds the heal's live catalog re-reads to
+    /// one per cooldown per model; a model switch re-arms it (the slug
+    /// no longer matches). See
+    /// `SessionActor::maybe_heal_local_context_window`.
+    pub local_window_heal_attempt: std::cell::RefCell<Option<(String, std::time::Instant)>>,
 }
 
 impl CompactionConfig {
