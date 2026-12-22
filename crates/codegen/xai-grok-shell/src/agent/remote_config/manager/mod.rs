@@ -40,6 +40,10 @@ enum CatalogProgress {
 #[derive(Default)]
 struct CatalogState {
     prefetched: Option<IndexMap<String, ModelEntry>>,
+    /// Keys and model ids from the last completed catalog fetch, snapshotted
+    /// before any synthetic local entry is ensured into the merged catalog.
+    /// `None` until the first fetch outcome is known.
+    discovered_keys: Option<std::collections::HashSet<String>>,
     models: IndexMap<String, ModelEntry>,
     etag: Option<String>,
     /// Gates whether the apply path reselects the default (first real catalog)
@@ -303,6 +307,13 @@ impl ModelsManager {
         if has_prefetched {
             let mut cat = mgr.inner.catalog.write();
             cat.has_fetched_real_catalog = true;
+            if let Some(pref) = &cat.prefetched {
+                cat.discovered_keys = Some(
+                    pref.iter()
+                        .flat_map(|(key, entry)| [key.clone(), entry.info.model.clone()])
+                        .collect(),
+                );
+            }
             // With the etag, the first check renews instead of refetching.
             cat.etag = cached_etag;
             mgr.inner
@@ -1308,6 +1319,12 @@ impl ModelsManager {
             }
             let first_real_catalog = !cat.has_fetched_real_catalog;
             cat.has_fetched_real_catalog = true;
+            cat.discovered_keys = Some(
+                models
+                    .iter()
+                    .flat_map(|(key, entry)| [key.clone(), entry.info.model.clone()])
+                    .collect(),
+            );
             cat.prefetched = Some(models);
             cat.models = resolve_model_catalog(cfg, cat.prefetched.clone());
             cat.etag = new_etag;
@@ -1385,12 +1402,75 @@ impl ModelsManager {
     /// The message that stops a prompt because no model can serve it, or `None`.
     pub(crate) async fn prompt_block_message(&self) -> Option<String> {
         if CatalogSource::for_config(&self.inner.cfg.read()) == CatalogSource::Standard {
+            if let Some(msg) = self.local_default_missing_message().await {
+                return Some(msg);
+            }
             return self
                 .allowlist_excludes_all()
                 .then(|| allowlist_excludes_all_message(&self.inner.cfg.read()));
         }
         self.models_endpoint_block_message(|| self.is_models_fetch_enabled())
             .await
+    }
+
+    /// Local catalog (LM Studio discovery): once the first catalog
+    /// outcome is known, a configured default that is absent from the
+    /// catalog blocks the prompt plainly instead of the session running
+    /// on a substituted model. A default that names a `[model.*]`
+    /// custom entry is always in the catalog, so explicit custom
+    /// models keep working with an empty discovered catalog.
+    async fn local_default_missing_message(&self) -> Option<String> {
+        let cfg = self.inner.cfg.read().clone();
+        if !config::is_local_inference_url(&cfg.endpoints.resolve_inference_base_url()) {
+            return None;
+        }
+        let default_id = cfg
+            .default_model_override
+            .clone()
+            .or_else(|| cfg.models.default.clone())?;
+        if *self.inner.catalog_progress.borrow() == CatalogProgress::Pending {
+            self.wait_for_first_catalog(self.is_models_fetch_enabled())
+                .await;
+        }
+        // A default naming a [model.*] custom entry carries its own
+        // endpoint and is never blocked by an empty discovered catalog.
+        let is_custom = cfg.config_models.contains_key(&default_id)
+            || cfg
+                .config_models
+                .values()
+                .any(|m| m.model.as_deref() == Some(default_id.as_str()));
+        if is_custom {
+            return None;
+        }
+        let cat = self.inner.catalog.read();
+        // Availability is judged against the raw discovered set from
+        // the last completed fetch, NOT the merged catalog:
+        // ensure_local_inference_model inserts a synthetic entry for
+        // any local id, so merged-catalog presence proves nothing.
+        match &cat.discovered_keys {
+            Some(keys) => {
+                if keys.contains(&default_id) {
+                    return None;
+                }
+            }
+            None => {
+                // No fetch has completed. A Failed outcome is a known
+                // outcome (the discovered set is empty) even while the
+                // background retry loop has another attempt in flight;
+                // anything else means the first outcome is still
+                // genuinely unknown, so stand down.
+                if *self.inner.catalog_progress.borrow() != CatalogProgress::Failed {
+                    return None;
+                }
+            }
+        }
+        let current = self.inner.current_model_id.read().clone();
+        if current.0.as_ref() != default_id.as_str() {
+            return None;
+        }
+        Some(format!(
+            "default model \"{default_id}\" not found in the local catalog (is LM Studio running?)"
+        ))
     }
 
     /// External auth with a models endpoint fails closed.

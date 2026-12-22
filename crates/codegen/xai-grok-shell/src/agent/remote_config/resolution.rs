@@ -234,6 +234,26 @@ pub(crate) fn resolve_default_model(
                     );
                     return (key.clone(), entry.clone(), config::ConfigSource::Config);
                 }
+                if is_explicit
+                    && config::is_local_inference_url(&cfg.endpoints.resolve_inference_base_url())
+                {
+                    // Local catalog (LM Studio discovery): an explicit
+                    // default that is not in the catalog must never be
+                    // silently replaced by another catalog entry (the
+                    // first [model.*] custom model). Keep the requested
+                    // model itself as a fallback entry so the session
+                    // targets the model the user asked for; the prompt
+                    // gate in ModelsManager reports it as not found
+                    // once the catalog outcome is known.
+                    tracing::warn!(
+                        model_id = %pref.value,
+                        "preferred model not in the local catalog; keeping the requested model instead of substituting another catalog entry"
+                    );
+                    let mut entry = ModelEntry::fallback(&pref.value, &cfg.endpoints);
+                    entry.info.user_selectable =
+                        model_is_allowlisted(cfg, &pref.value, &pref.value);
+                    return (pref.value.clone(), entry, pref.source);
+                }
                 let (key, first) = first_or_fallback();
                 (key, first, config::ConfigSource::Default)
             }

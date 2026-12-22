@@ -1285,7 +1285,12 @@ fn apply_config_preserves_current_when_preferred_unchanged() {
     );
 }
 #[test]
-fn apply_config_falls_back_when_preferred_not_in_catalog() {
+fn apply_config_keeps_missing_preferred_on_local_default() {
+    // Fork semantics: Config::default() resolves to the local LM Studio
+    // base, where an explicit default missing from the catalog is kept
+    // as-is (the prompt gate reports it not found) instead of being
+    // silently replaced by the first visible model. Upstream's
+    // fall-back-to-first behavior remains for non-local bases.
     let mgr = test_manager();
     let mut cfg = config::Config::default();
     cfg.models.default = Some("grok-3".to_string());
@@ -1295,12 +1300,10 @@ fn apply_config_falls_back_when_preferred_not_in_catalog() {
     let mut new_cfg = config::Config::default();
     new_cfg.models.default = Some("grok-nonexistent".to_string());
     mgr.apply_config(new_cfg);
-    let current = mgr.current_model_id();
-    let first_available = mgr.available().keys().next().unwrap().clone();
     assert_eq!(
-        current.0.as_ref(),
-        first_available.0.as_ref(),
-        "should fall back to first visible model when preferred not in catalog"
+        mgr.current_model_id().0.as_ref(),
+        "grok-nonexistent",
+        "a missing explicit default on the local base must be kept, not substituted"
     );
 }
 #[test]
@@ -1833,11 +1836,10 @@ fn clear_resets_has_fetched_real_catalog() {
     assert!(!mgr.has_fetched_real_catalog());
     let prefetched = make_prefetched(&["grok-4.5", "grok-4.3"]);
     mgr.apply_refresh_result(&cfg, Some(prefetched), None);
-    let first_available = mgr.available().keys().next().unwrap().clone();
-    assert_eq!(
-        mgr.current_model_id().0.as_ref(),
-        first_available.0.as_ref()
-    );
+    // The configured default ("grok-3") is absent from the new catalog;
+    // on the local default base it is kept rather than substituted with
+    // the first available entry (see the empty-catalog fix).
+    assert_eq!(mgr.current_model_id().0.as_ref(), "grok-3");
 }
 #[test]
 fn campaign_only_flip_does_not_reselect_live_session() {
@@ -1887,14 +1889,17 @@ fn unavailable_campaign_default_falls_back_to_config_default() {
     cfg2.models.default_is_campaign_driven = true;
     cfg2.models.pre_campaign_default = Some("also-missing".to_string());
     let (key2, _, _) = resolve_default_model(&cfg2, &catalog, true);
-    assert_eq!(&key2, catalog.keys().next().unwrap());
+    // Default endpoints resolve to the local LM Studio URL in this fork:
+    // a catalog miss keeps the requested model instead of substituting
+    // the first catalog entry (and never detours to the pre-campaign
+    // default, which is also missing here).
+    assert_eq!(&key2, "missing-model");
     let mut cfg3 = config::Config::default();
     cfg3.models.default = Some("missing-model".to_string());
     cfg3.models.pre_campaign_default = Some("real-model".to_string());
     let (key3, _, _) = resolve_default_model(&cfg3, &catalog, true);
     assert_eq!(
-        &key3,
-        catalog.keys().next().unwrap(),
+        &key3, "missing-model",
         "non-campaign catalog miss must not recover via campaign state"
     );
     let mut cfg4 = config::Config {
@@ -1906,10 +1911,120 @@ fn unavailable_campaign_default_falls_back_to_config_default() {
     cfg4.models.pre_campaign_default = Some("real-model".to_string());
     let (key4, _, _) = resolve_default_model(&cfg4, &catalog, true);
     assert_eq!(
-        &key4,
-        catalog.keys().next().unwrap(),
+        &key4, "missing-cli-model",
         "a CLI pref miss must not detour through pre_campaign_default"
     );
+}
+#[test]
+fn local_default_missing_from_catalog_is_never_substituted() {
+    // Local LM Studio catalog: the default names a discovered model, but
+    // discovery came back empty, so the catalog holds only the [model.*]
+    // custom entries. The requested model must be kept, never replaced
+    // by the first custom entry.
+    let mut cfg = config_from_toml(
+        r#"
+            [models]
+            default = "nemochonk-test"
+            [model.maya-glm-test]
+            model = "glm-test"
+            base_url = "http://127.0.0.1:8080/v1"
+            context_window = 98304
+            "#,
+    );
+    cfg.endpoints.models_base_url = Some("http://127.0.0.1:1234/v1".to_owned());
+    let catalog = resolve_model_catalog(&cfg, Some(IndexMap::new()));
+    assert!(catalog.contains_key("maya-glm-test"));
+    let (key, entry, source) = resolve_default_model(&cfg, &catalog, true);
+    assert_eq!(key, "nemochonk-test");
+    assert_eq!(entry.info.model, "nemochonk-test");
+    assert_eq!(source, config::ConfigSource::Config);
+}
+#[test]
+fn local_explicit_custom_default_still_resolves_with_empty_discovery() {
+    // A default that names a [model.*] custom entry carries its own
+    // base_url and must keep resolving when discovery is empty.
+    let mut cfg = config_from_toml(
+        r#"
+            [models]
+            default = "maya-glm-test"
+            [model.maya-glm-test]
+            model = "glm-test"
+            base_url = "http://127.0.0.1:8080/v1"
+            context_window = 98304
+            "#,
+    );
+    cfg.endpoints.models_base_url = Some("http://127.0.0.1:1234/v1".to_owned());
+    let catalog = resolve_model_catalog(&cfg, Some(IndexMap::new()));
+    let (key, entry, _) = resolve_default_model(&cfg, &catalog, true);
+    assert_eq!(key, "maya-glm-test");
+    assert_eq!(entry.info.model, "glm-test");
+}
+#[tokio::test]
+async fn local_default_missing_from_fetched_catalog_blocks_prompt() {
+    let mut cfg = config_from_toml(
+        r#"
+            [models]
+            default = "nemochonk-test"
+            [model.maya-glm-test]
+            model = "glm-test"
+            base_url = "http://127.0.0.1:8080/v1"
+            context_window = 98304
+            "#,
+    );
+    cfg.endpoints.models_base_url = Some("http://127.0.0.1:1234/v1".to_owned());
+    let mgr = cold_manager(cfg.clone(), Arc::new(FailingEndpoint));
+    // A completed fetch whose discovered set lacks the default.
+    assert!(mgr.apply_refresh_result(&cfg, Some(make_prefetched(&["other-model"])), None));
+    assert_eq!(
+        mgr.prompt_block_message().await.as_deref(),
+        Some(
+            "default model \"nemochonk-test\" not found in the local catalog (is LM Studio running?)"
+        )
+    );
+}
+#[tokio::test]
+async fn local_default_missing_after_failed_fetch_blocks_prompt() {
+    // Dead catalog endpoint: the fetch fails, no real catalog ever
+    // arrives, and between scheduled retries no fetch is in flight.
+    // The prompt must still be blocked plainly, not run on a
+    // substituted model or retry the dead endpoint for minutes.
+    let mut cfg = config_from_toml(
+        r#"
+            [models]
+            default = "nemochonk-test"
+            [model.maya-glm-test]
+            model = "glm-test"
+            base_url = "http://127.0.0.1:8080/v1"
+            context_window = 98304
+            "#,
+    );
+    cfg.endpoints.models_base_url = Some("http://127.0.0.1:9/v1".to_owned());
+    let mgr = cold_manager(cfg.clone(), Arc::new(FailingEndpoint));
+    *mgr.inner.current_model_id.write() = acp::ModelId::new("nemochonk-test");
+    mgr.fetch_and_apply_inner(true).await;
+    assert_eq!(
+        mgr.prompt_block_message().await.as_deref(),
+        Some(
+            "default model \"nemochonk-test\" not found in the local catalog (is LM Studio running?)"
+        )
+    );
+}
+#[tokio::test]
+async fn local_custom_default_is_not_blocked_by_empty_discovery() {
+    let mut cfg = config_from_toml(
+        r#"
+            [models]
+            default = "maya-glm-test"
+            [model.maya-glm-test]
+            model = "glm-test"
+            base_url = "http://127.0.0.1:8080/v1"
+            context_window = 98304
+            "#,
+    );
+    cfg.endpoints.models_base_url = Some("http://127.0.0.1:1234/v1".to_owned());
+    let mgr = cold_manager(cfg.clone(), Arc::new(FailingEndpoint));
+    assert!(mgr.apply_refresh_result(&cfg, Some(IndexMap::new()), None));
+    assert_eq!(None, mgr.prompt_block_message().await);
 }
 use serial_test::serial;
 use xai_grok_test_support::EnvGuard;

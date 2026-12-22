@@ -1,3 +1,7 @@
+# Grok Local 0.12.3
+
+- Empty local catalog no longer swaps in a different model: when the configured default names a model the local LM Studio catalog does not list (for example because LM Studio is not running, so discovery comes back empty), grok-local used to silently run the session on the first custom [model.*] entry instead. The requested model is now kept, and the prompt is blocked with a plain message: default model "<id>" not found in the local catalog (is LM Studio running?). A default that names a custom [model.*] entry still works with an empty catalog, since it carries its own endpoint.
+
 # Grok Local 0.12.2
 
 - Context window now tracks the model's real loaded size: sessions re-read the local LM Studio catalog as they run and adopt the loaded context length (in either direction) when it differs from the session-start snapshot. Before, a model loaded after the snapshot kept the catalog maximum (for example 1048576 for a 256000 load), so the meter showed ~12% while the backend enforced 256000, the session hit the context limit, and auto-compact fired far too early. A context window set explicitly in config is never overridden.
