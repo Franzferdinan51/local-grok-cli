@@ -93,6 +93,14 @@ pub(crate) enum ExtEvent {
     MonitorEvent,
     Lifecycle(Lifecycle),
     Stream(Box<StreamEvent>),
+    /// The shell's `model_auto_switched` session notice. Carries prompt
+    /// blocks (previous/new both empty, `reason` is the block message) as
+    /// well as genuine session-load model switches.
+    ModelAutoSwitched {
+        previous_model_id: String,
+        new_model_id: String,
+        reason: String,
+    },
 }
 
 pub(crate) fn handle_ext_notification(
@@ -299,6 +307,14 @@ fn decode_session_notification(method: &str, params: &str) -> ExtEvent {
         TurnUsage {
             usage: xai_grok_shell::extensions::notification::ResponseUsage,
         },
+        ModelAutoSwitched {
+            #[serde(default)]
+            previous_model_id: String,
+            #[serde(default)]
+            new_model_id: String,
+            #[serde(default)]
+            reason: String,
+        },
         #[serde(other)]
         Other,
     }
@@ -420,6 +436,15 @@ fn decode_session_notification(method: &str, params: &str) -> ExtEvent {
         XaiUpdate::TurnUsage { usage } => {
             ExtEvent::Stream(Box::new(StreamEvent::TurnUsage { usage }))
         }
+        XaiUpdate::ModelAutoSwitched {
+            previous_model_id,
+            new_model_id,
+            reason,
+        } => ExtEvent::ModelAutoSwitched {
+            previous_model_id,
+            new_model_id,
+            reason,
+        },
         // A task_backgrounded or task_completed tag arriving here belongs on its dedicated method; log loudly
         // Any other unknown tag stays a clean ignore
         XaiUpdate::Other => {

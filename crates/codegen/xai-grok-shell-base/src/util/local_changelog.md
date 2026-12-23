@@ -1,3 +1,7 @@
+# Grok Local 0.12.4
+
+- Headless mode now prints prompt-block reasons: when the shell blocks a prompt (for example the configured default model is missing from the local catalog, an allowlist denial, or a models-endpoint block), the block arrives as a model-auto-switched notice that the interactive UI renders but headless `-p` used to drop — a blocked headless run exited 0 silently with an empty turn and no reason anywhere. Headless now decodes that notice and prints its reason to stderr (stdout stays machine-clean for json output), and genuine model auto-switch notices are surfaced the same way instead of being dropped.
+
 # Grok Local 0.12.3
 
 - Empty local catalog no longer swaps in a different model: when the configured default names a model the local LM Studio catalog does not list (for example because LM Studio is not running, so discovery comes back empty), grok-local used to silently run the session on the first custom [model.*] entry instead. The requested model is now kept, and the prompt is blocked with a plain message: default model "<id>" not found in the local catalog (is LM Studio running?). A default that names a custom [model.*] entry still works with an empty catalog, since it carries its own endpoint.

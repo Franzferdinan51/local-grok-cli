@@ -713,3 +713,45 @@ fn headless_memory_capture_activity_decodes_without_content() {
         _ => panic!("expected MemoryCaptureActivity"),
     }
 }
+
+#[test]
+fn headless_model_auto_switched_prompt_block_decodes_reason() {
+    // The prompt-block form: previous/new are both empty and the reason is
+    // the block message (here the local-catalog missing-default block).
+    let notif = make_ext_notif(
+        "x.ai/session_notification",
+        serde_json::json!({
+            "sessionUpdate": "model_auto_switched",
+            "previous_model_id": "",
+            "new_model_id": "",
+            "reason": "default model \"nemochonk-test-missing\" not found in the local catalog (is LM Studio running?)"
+        }),
+    );
+    assert!(matches!(
+        handle_ext_notification(&notif),
+        ExtEvent::ModelAutoSwitched { previous_model_id, new_model_id, reason }
+            if previous_model_id.is_empty()
+                && new_model_id.is_empty()
+                && reason.contains("not found in the local catalog")
+    ));
+}
+
+#[test]
+fn headless_model_auto_switched_switch_decodes_models_and_reason() {
+    let notif = make_ext_notif(
+        "x.ai/session_notification",
+        serde_json::json!({
+            "sessionUpdate": "model_auto_switched",
+            "previous_model_id": "old-model",
+            "new_model_id": "new-model",
+            "reason": "Model \"old-model\" is no longer available for your account."
+        }),
+    );
+    assert!(matches!(
+        handle_ext_notification(&notif),
+        ExtEvent::ModelAutoSwitched { previous_model_id, new_model_id, reason }
+            if previous_model_id == "old-model"
+                && new_model_id == "new-model"
+                && reason.contains("no longer available")
+    ));
+}

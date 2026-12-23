@@ -1861,7 +1861,11 @@ fn track_background_lifecycle(
                 }
             }
         }
-        ExtEvent::MonitorEvent | ExtEvent::None | ExtEvent::Lifecycle(_) | ExtEvent::Stream(_) => {}
+        ExtEvent::MonitorEvent
+        | ExtEvent::None
+        | ExtEvent::Lifecycle(_)
+        | ExtEvent::Stream(_)
+        | ExtEvent::ModelAutoSwitched { .. } => {}
     }
 }
 /// Non-blocking drain-to-empty of `acp_rx`.
@@ -2017,6 +2021,30 @@ fn handle_headless_acp_message(
             match event {
                 ExtEvent::Lifecycle(l) => emitter.on_lifecycle(l),
                 ExtEvent::Stream(event) => emitter.reduce_and_emit(*event),
+                ExtEvent::ModelAutoSwitched {
+                    previous_model_id,
+                    new_model_id,
+                    reason,
+                } => {
+                    // The TUI renders this notice as a scrollback block;
+                    // headless used to drop it, so a prompt the shell
+                    // blocked (allowlist, models endpoint, or a default
+                    // model missing from the local catalog) ended the run
+                    // silently: empty turn, exit 0, no reason anywhere.
+                    // Print the reason on stderr for every output format
+                    // so stdout stays machine-clean for json consumers.
+                    if !reason.is_empty() {
+                        eprint_line(&reason);
+                    } else if new_model_id.is_empty() {
+                        eprint_line(&format!(
+                            "model \"{previous_model_id}\" is no longer available"
+                        ));
+                    } else {
+                        eprint_line(&format!(
+                            "model auto-switched from \"{previous_model_id}\" to \"{new_model_id}\""
+                        ));
+                    }
+                }
                 other => track_background_lifecycle(other, pending_bg, background_lifecycle),
             }
         }
