@@ -851,3 +851,33 @@ fn headless_model_auto_never_becomes_a_switch_target() {
         Some("ornith-1.5-35b-a3b")
     );
 }
+
+#[test]
+fn model_auto_switched_block_shape_is_both_ids_empty() {
+    assert!(super::model_auto_switched_is_block("", ""));
+    assert!(!super::model_auto_switched_is_block("model-a", "model-b"));
+    assert!(!super::model_auto_switched_is_block("model-a", ""));
+    assert!(!super::model_auto_switched_is_block("", "model-b"));
+}
+
+#[test]
+fn prompt_block_exit_code_only_overrides_a_successful_run() {
+    assert_eq!(
+        super::prompt_block_exit_code(true, true),
+        Some(super::PROMPT_BLOCKED_EXIT_CODE)
+    );
+    assert_eq!(super::prompt_block_exit_code(true, false), None);
+    assert_eq!(super::prompt_block_exit_code(false, true), None);
+    assert_eq!(super::prompt_block_exit_code(false, false), None);
+    assert_ne!(super::PROMPT_BLOCKED_EXIT_CODE, 0);
+    assert_ne!(super::PROMPT_BLOCKED_EXIT_CODE, 1);
+}
+
+#[test]
+fn emitter_records_only_the_first_prompt_block() {
+    let mut emitter = super::HeadlessEmitter::new(super::OutputFormat::Plain, false);
+    assert_eq!(emitter.prompt_block_reason(), None);
+    emitter.note_prompt_block("first block".to_string());
+    emitter.note_prompt_block("second block".to_string());
+    assert_eq!(emitter.prompt_block_reason(), Some("first block"));
+}

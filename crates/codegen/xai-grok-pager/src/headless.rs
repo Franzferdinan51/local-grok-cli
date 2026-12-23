@@ -98,6 +98,26 @@ pub struct HeadlessOptions {
     /// CLI `--experimental-memory` / `--no-memory` override for the headless agent.
     pub memory_enabled_override: Option<bool>,
 }
+/// Exit code for a headless run whose prompt was blocked by the shell
+/// (an allowlist denial, a models-endpoint block, or a default model
+/// missing from the local catalog). Sysexits.h `EX_UNAVAILABLE` (69):
+/// distinct from success (0), a generic error (1), and signal exits
+/// (128+n), so scripts can tell "blocked" apart from a crash.
+pub(crate) const PROMPT_BLOCKED_EXIT_CODE: i32 = 69;
+
+/// The shell reports a prompt block as a model-auto-switched notice with
+/// BOTH model ids empty (the block text rides in the reason); every
+/// genuine switch names at least the model it switched away from.
+fn model_auto_switched_is_block(previous_model_id: &str, new_model_id: &str) -> bool {
+    previous_model_id.is_empty() && new_model_id.is_empty()
+}
+
+/// Exit-code override for a blocked headless run: only a run that
+/// otherwise succeeded reports the blocked code — a run that errored
+/// keeps its error exit.
+fn prompt_block_exit_code(prompt_blocked: bool, outcome_ok: bool) -> Option<i32> {
+    (prompt_blocked && outcome_ok).then_some(PROMPT_BLOCKED_EXIT_CODE)
+}
 struct HeadlessEmitter {
     format: OutputFormat,
     parse_structured_output: bool,
@@ -115,6 +135,9 @@ struct HeadlessEmitter {
     output_closed: bool,
     /// First hard stdout IO error (not a broken pipe), surfaced so the process exits non-zero.
     write_error: Option<std::io::Error>,
+    /// Reason of the first prompt block the shell reported for this run
+    /// (a model-auto-switched notice with both model ids empty), if any.
+    prompt_block_reason: Option<String>,
 }
 impl HeadlessEmitter {
     fn new(format: OutputFormat, parse_structured_output: bool) -> Self {
@@ -130,6 +153,7 @@ impl HeadlessEmitter {
             out: std::io::stdout(),
             output_closed: false,
             write_error: None,
+            prompt_block_reason: None,
         }
     }
     /// Checked write to stdout: broken pipe latches a clean stop, any other error is latched and returned.
@@ -165,6 +189,16 @@ impl HeadlessEmitter {
     /// Take the latched hard stdout error, if any.
     fn take_output_error(&mut self) -> Option<std::io::Error> {
         self.write_error.take()
+    }
+    /// Record a prompt block reported by the shell; the first one wins.
+    fn note_prompt_block(&mut self, reason: String) {
+        if self.prompt_block_reason.is_none() {
+            self.prompt_block_reason = Some(reason);
+        }
+    }
+    /// The first prompt-block reason recorded for this run, if any.
+    fn prompt_block_reason(&self) -> Option<&str> {
+        self.prompt_block_reason.as_deref()
     }
     /// Emit one compact NDJSON wire line plus newline.
     fn emit_line(&mut self, line: &serde_json::Value) {
@@ -1625,6 +1659,9 @@ pub async fn run_single_turn(
         }
         None => Ok(()),
     };
+    // Snapshot any prompt block before the memory-flush prompt runs:
+    // only a block of THIS run's prompt changes the exit code.
+    let prompt_blocked = emitter.prompt_block_reason().is_some();
     let flush_error = if options.memory_flush && outcome.is_ok() {
         run_headless_memory_flush(
             &acp_tx,
@@ -1644,6 +1681,14 @@ pub async fn run_single_turn(
     }
     if let Some(e) = flush_error {
         return Err(e);
+    }
+    if let Some(code) = prompt_block_exit_code(prompt_blocked, outcome.is_ok()) {
+        tracing::info!(
+            exit_code = code,
+            "headless: the prompt was blocked; exiting with the blocked code"
+        );
+        drop(agent_guard);
+        crate::app::signal_handler::force_exit(code);
     }
     outcome
 }
@@ -2033,16 +2078,22 @@ fn handle_headless_acp_message(
                     // silently: empty turn, exit 0, no reason anywhere.
                     // Print the reason on stderr for every output format
                     // so stdout stays machine-clean for json consumers.
-                    if !reason.is_empty() {
-                        eprint_line(&reason);
+                    let line = if !reason.is_empty() {
+                        reason.clone()
                     } else if new_model_id.is_empty() {
-                        eprint_line(&format!(
-                            "model \"{previous_model_id}\" is no longer available"
-                        ));
+                        format!("model \"{previous_model_id}\" is no longer available")
                     } else {
-                        eprint_line(&format!(
+                        format!(
                             "model auto-switched from \"{previous_model_id}\" to \"{new_model_id}\""
-                        ));
+                        )
+                    };
+                    eprint_line(&line);
+                    // A notice with BOTH model ids empty is a prompt
+                    // BLOCK, not a switch: no turn ran, so the run must
+                    // not exit 0. Genuine switches (either id named)
+                    // leave the run's exit alone.
+                    if model_auto_switched_is_block(&previous_model_id, &new_model_id) {
+                        emitter.note_prompt_block(line);
                     }
                 }
                 other => track_background_lifecycle(other, pending_bg, background_lifecycle),

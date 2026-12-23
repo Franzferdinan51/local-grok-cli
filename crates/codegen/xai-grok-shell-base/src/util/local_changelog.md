@@ -1,3 +1,7 @@
+# Grok Local 0.12.5
+
+- Blocked headless runs now exit non-zero. A headless -p run whose prompt the shell blocks (the configured default model missing from the local catalog, an allowlist denial, or a models-endpoint block) produced no turn yet still exited 0; since 0.12.4 it prints the block reason to stderr, and it now also exits with code 69 (sysexits EX_UNAVAILABLE) so scripts can tell a blocked run apart from a successful run and from a crash. Genuine model auto-switch notices and successful runs still exit 0, and interactive behavior is unchanged.
+
 # Grok Local 0.12.4
 
 - Headless mode now prints prompt-block reasons: when the shell blocks a prompt (for example the configured default model is missing from the local catalog, an allowlist denial, or a models-endpoint block), the block arrives as a model-auto-switched notice that the interactive UI renders but headless `-p` used to drop — a blocked headless run exited 0 silently with an empty turn and no reason anywhere. Headless now decodes that notice and prints its reason to stderr (stdout stays machine-clean for json output), and genuine model auto-switch notices are surfaced the same way instead of being dropped.

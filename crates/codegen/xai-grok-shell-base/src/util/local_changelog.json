@@ -1,6 +1,11 @@
 [
   {
     "category": "fix",
+    "description": "Blocked headless runs now exit non-zero. A headless -p run whose prompt the shell blocks (the configured default model missing from the local catalog, an allowlist denial, or a models-endpoint block) produced no turn yet still exited 0; since 0.12.4 it prints the block reason to stderr, and it now also exits with code 69 (sysexits EX_UNAVAILABLE) so scripts can tell a blocked run apart from a successful run and from a crash. Genuine model auto-switch notices and successful runs still exit 0, and interactive behavior is unchanged.",
+    "breaking_change": false
+  },
+  {
+    "category": "fix",
     "description": "Headless mode now prints prompt-block reasons. When the shell blocks a prompt (the configured default model missing from the local catalog, an allowlist denial, or a models-endpoint block), the block arrives as a model-auto-switched notice that the interactive UI renders but headless -p used to drop, so a blocked headless run exited 0 silently with an empty turn. Headless now decodes the notice and prints its reason to stderr, keeping stdout machine-clean for json output; genuine model auto-switch notices are surfaced the same way.",
     "breaking_change": false
   },
