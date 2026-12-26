@@ -735,6 +735,7 @@ pub(crate) async fn spawn_session_actor(
             auto_wake_enabled: tool_context.auto_wake_enabled,
             queue_exit_reminder_on_approved_exit: queue_exit_reminder_on_approved_exit.clone(),
             goal_loop_active: tool_context.goal_loop_active_gate.clone(),
+            trim_context_pending: tool_context.trim_context_pending.clone(),
             background_tasks_snapshot_pending: background_tasks_snapshot_pending.clone(),
             emit_local_background_tasks: emit_local_background_tasks.clone(),
         },

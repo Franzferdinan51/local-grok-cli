@@ -403,7 +403,9 @@ pub(crate) struct AutoCompactTriggerInfo {
     pub reason_override: Option<&'static str>,
     /// Which path fired this auto-compact: "threshold", "forced_debug",
     /// "preflight_overflow", "error_metadata", "error_text_fallback",
-    /// "model_switch_threshold", or "model_family_switch". Recorded in
+    /// "model_switch_threshold", "model_family_switch", or
+    /// "model_requested" (the model's own `trim_context` tool call).
+    /// Recorded in
     /// the compaction span/log so a firing is attributable from the
     /// session record alone (2026-12-09: a 7%-full firing took an
     /// archaeology dig because no path recorded itself).
@@ -2320,6 +2322,61 @@ impl SessionActor {
         }
         None
     }
+    /// Returns `Some` when the model asked for its own context to be
+    /// compacted via the `trim_context` tool (the notification bridge set
+    /// `tool_context.trim_context_pending`). The request is consumed only
+    /// when a compaction can actually run: while memory is flushing the
+    /// flag stays set for the next pre-sampling point; when compaction is
+    /// suppressed the request is dropped (and logged) rather than
+    /// re-firing on every later point. Threshold auto-compact is
+    /// untouched — this is an additional, model-steered trigger on the
+    /// same `run_compact_only` path.
+    pub(crate) async fn check_model_requested_compact(&self) -> Option<AutoCompactTriggerInfo> {
+        if !self
+            .tool_context
+            .trim_context_pending
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        if self
+            .memory
+            .is_flushing
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        // Consume the request now: whatever happens next, one tool call
+        // produces at most one compaction attempt.
+        self.tool_context
+            .trim_context_pending
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        if self.compaction.is_suppressed() {
+            tracing::info!(
+                "Model-requested compact dropped: compaction is suppressed for this session"
+            );
+            return None;
+        }
+        self.maybe_heal_local_context_window().await;
+        let sampling_cfg = self.chat_state_handle.get_sampling_config().await;
+        let context_window = sampling_cfg.as_ref().map(|c| c.context_window)?;
+        let cw = context_window.get();
+        let estimated_total = self.chat_state_handle.get_estimated_total_tokens().await;
+        self.signals_handle()
+            .update_context_usage(estimated_total, cw);
+        let percentage = xai_token_estimation::usage_percentage_u8(estimated_total, cw);
+        tracing::info!(
+            "Model-requested auto-compact trigger: {percentage}% full ({estimated_total}/{cw} tokens)"
+        );
+        Some(AutoCompactTriggerInfo {
+            tokens_used: estimated_total,
+            context_window: cw,
+            percentage,
+            reason_override: None,
+            trigger_source: "model_requested",
+        })
+    }
+
     /// Returns `Some` when tool call outputs have pushed the estimated token count past the context window, so pre-emptive compaction is needed.
     pub(crate) async fn check_preflight_overflow(&self) -> Option<AutoCompactTriggerInfo> {
         if self.compaction.is_suppressed() {

@@ -202,6 +202,21 @@ pub struct PlanModeEntered {
     pub tool_call_id: String,
 }
 
+/// Notification that the agent asked the harness to compact its own context.
+/// Sent by the `trim_context` tool (model-managed context); the session actor
+/// runs the existing compaction path at the next pre-sampling point with
+/// trigger source `model_requested`. The threshold auto-compact stays in
+/// place underneath as the safety net.
+#[derive(Debug, Clone, PartialEq, Eq, schemars::JsonSchema)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ContextTrimRequested {
+    /// The tool call ID (correlates with the trim_context tool invocation)
+    pub tool_call_id: String,
+
+    /// Optional model-supplied note on why it wants its context trimmed.
+    pub reason: Option<String>,
+}
+
 /// Notification that the agent has exited plan mode. Sent by the `ExitPlanMode` tool so the gateway / client can
 /// transition out of plan-mode state. The notification carries the plan file content (if any) so the client can present
 /// it for user approval without needing a separate file-read round-trip.
@@ -446,6 +461,10 @@ pub enum ToolNotification {
     /// approval and transition out of plan-mode state.
     PlanModeExited(PlanModeExited),
 
+    /// The agent asked the harness to compact its own context
+    /// (model-managed context; see the `trim_context` tool).
+    ContextTrimRequested(ContextTrimRequested),
+
     /// The agent is asking the user a structured question.
     /// Consumers (gateway, TUI) use this to present the question UI
     /// and collect the user's answers.
@@ -515,6 +534,7 @@ notification_variants! {
     SubagentCompleted => SubagentCompleted,
     PlanModeEntered => PlanModeEntered,
     PlanModeExited => PlanModeExited,
+    ContextTrimRequested => ContextTrimRequested,
     UserQuestionAsked => UserQuestionAsked,
     LspServerStarting => LspServerStarting,
     LspServerReady => LspServerReady,

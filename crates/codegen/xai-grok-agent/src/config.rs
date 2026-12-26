@@ -275,6 +275,7 @@ fn grok_build_core_toolset_with(
         (&search_tool::SearchTool).into(),
         (&use_tool::UseTool).into(),
         (&grok_build::UpdateGoalTool).into(),
+        (&grok_build::TrimContextTool).into(),
     ];
     if include_workflow {
         tools.push((&grok_build::WorkflowTool).into());
@@ -303,6 +304,7 @@ fn grok_build_concise_toolset() -> ToolServerConfig {
             (&grok_build::SchedulerListTool).into(),
             (&grok_build::MonitorTool).into(),
             (&grok_build::UpdateGoalTool).into(),
+            (&grok_build::TrimContextTool).into(),
             (&grok_build::WorkflowTool).into(),
         ],
         behavior_preset: None,
@@ -330,6 +332,7 @@ pub fn grok_build_hashline_toolset(
         (&search_tool::SearchTool).into(),
         (&use_tool::UseTool).into(),
         (&grok_build::UpdateGoalTool).into(),
+        (&grok_build::TrimContextTool).into(),
         (&grok_build::WorkflowTool).into(),
     ]);
     ToolServerConfig {

@@ -76,6 +76,11 @@ pub(crate) struct NotificationBridgeConfig {
     /// When `true`, suppress the bash auto-wake synthetic prompt.
     /// Shared `Arc` written in one place; see `SessionActor::set_goal_loop_active_resource` for the rationale.
     pub goal_loop_active: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Shared with the session actor's `ToolContext`: set here when the
+    /// `trim_context` tool fires `ContextTrimRequested`; the actor consumes
+    /// it at the next pre-sampling point and runs a model-requested
+    /// compaction (the `goal_loop_active` sharing pattern).
+    pub trim_context_pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Coalesce live `EmitBackgroundTasksSnapshot` requests. Last-wins only
     /// needs the latest list; a burst of completions shares one emit.
     pub background_tasks_snapshot_pending: std::sync::Arc<AtomicBool>,
@@ -614,6 +619,16 @@ async fn handle_notification(
                     level: Some("info".into()),
                 });
             request_background_tasks_snapshot(config);
+        }
+        ToolNotification::ContextTrimRequested(requested) => {
+            config
+                .trim_context_pending
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            tracing::info!(
+                tool_call_id = %requested.tool_call_id,
+                reason = requested.reason.as_deref().unwrap_or(""),
+                "Context trim requested via trim_context tool; compaction runs at the next pre-sampling point"
+            );
         }
         ToolNotification::PlanModeEntered(entered) => {
             let activated = config.plan_mode.lock().activate_from_tool();

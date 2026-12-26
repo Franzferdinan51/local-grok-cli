@@ -4,10 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::types::{
     BashExecutionBackgrounded, BashExecutionComplete, BashExecutionFailed, BashExecutionTimeout,
-    BashOutputChunk, FileWritten, LspServerCrashed, LspServerFailed, LspServerReady,
-    LspServerRetrying, LspServerStarting, MonitorEvent, PlanModeEntered, PlanModeExited,
-    ScheduledTaskCreated, ScheduledTaskFired, ScheduledTaskRemoved, SubagentCompleted,
-    ToolNotification, UserQuestionAsked,
+    BashOutputChunk, ContextTrimRequested, FileWritten, LspServerCrashed, LspServerFailed,
+    LspServerReady, LspServerRetrying, LspServerStarting, MonitorEvent, PlanModeEntered,
+    PlanModeExited, ScheduledTaskCreated, ScheduledTaskFired, ScheduledTaskRemoved,
+    SubagentCompleted, ToolNotification, UserQuestionAsked,
 };
 use crate::types::TaskSnapshot;
 
@@ -360,6 +360,7 @@ impl ToolNotificationHandle {
         send_task_complete, TaskSnapshot, TaskCompleted;
         send_subagent_completed, SubagentCompleted, SubagentCompleted;
         send_plan_mode_entered, PlanModeEntered, PlanModeEntered;
+        send_context_trim_requested, ContextTrimRequested, ContextTrimRequested;
         send_plan_mode_exited, PlanModeExited, PlanModeExited;
         send_user_question_asked, UserQuestionAsked, UserQuestionAsked;
         send_lsp_starting, LspServerStarting, LspServerStarting;

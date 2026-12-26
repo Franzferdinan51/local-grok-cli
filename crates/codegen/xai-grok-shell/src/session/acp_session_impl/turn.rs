@@ -2875,7 +2875,10 @@ impl SessionActor {
             if self.tool_context.task_output_token_budget.is_none()
                 && !turn_parked.is_parked()
                 && !salvage.awaiting_continuation()
-                && let Some(trigger_info) = self.check_auto_compact_needed().await
+                && let Some(trigger_info) = match self.check_model_requested_compact().await {
+                    Some(info) => Some(info),
+                    None => self.check_auto_compact_needed().await,
+                }
                 && let Err(e) = self.run_compact_only(trigger_info, false).await
             {
                 tracing::error!(error = %e, "Pre-sampling auto-compaction failed");

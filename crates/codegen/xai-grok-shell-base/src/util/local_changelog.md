@@ -1,3 +1,7 @@
+# Grok Local 0.12.6
+
+- Model-managed context: the model can now ask for its own context to be compacted with the new `trim_context` tool. When the conversation is carrying material it no longer needs — dead-end exploration, bulky tool output it already extracted the value from, superseded plans — the model calls the tool, and the harness runs the existing compaction (summarize the earlier turns) at the next sampling point with the trigger recorded as `model_requested`. The threshold auto-compact stays in place underneath as the safety net; this is the model steering the same engine, not a second compaction path. One call produces at most one compaction, and a request is dropped (logged) when compaction is suppressed for the session.
+
 # Grok Local 0.12.5
 
 - Blocked headless runs now exit non-zero. A headless -p run whose prompt the shell blocks (the configured default model missing from the local catalog, an allowlist denial, or a models-endpoint block) produced no turn yet still exited 0; since 0.12.4 it prints the block reason to stderr, and it now also exits with code 69 (sysexits EX_UNAVAILABLE) so scripts can tell a blocked run apart from a successful run and from a crash. Genuine model auto-switch notices and successful runs still exit 0, and interactive behavior is unchanged.

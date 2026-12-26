@@ -102,6 +102,7 @@ fn make_test_config_full_raw() -> (
         auto_wake_enabled: true,
         queue_exit_reminder_on_approved_exit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         goal_loop_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        trim_context_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         background_tasks_snapshot_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         emit_local_background_tasks: Arc::new(std::sync::atomic::AtomicBool::new(true)),
     };
@@ -1877,6 +1878,30 @@ async fn plan_mode_exited_arms_exit_reminder_when_gated() {
                 .iter()
                 .all(|s| s.pending_exit_reminder),
         "persisted plan-mode snapshot must carry the armed exit reminder"
+    );
+}
+
+/// `ContextTrimRequested` (the `trim_context` tool) sets the shared pending
+/// flag the session actor consumes at the next pre-sampling point.
+#[tokio::test]
+async fn context_trim_requested_sets_pending_flag() {
+    let (config, _gateway_rx, _persistence_rx, _cmd_rx) = make_test_config_full();
+    let flag = config.trim_context_pending.clone();
+    assert!(!flag.load(std::sync::atomic::Ordering::Relaxed));
+
+    let notification = ToolNotification::ContextTrimRequested(
+        xai_grok_tools::notification::types::ContextTrimRequested {
+            tool_call_id: "tc-trim-1".into(),
+            reason: Some("dead end".into()),
+        },
+    );
+
+    let mut offsets = HashMap::new();
+    handle_notification(&config, notification, &mut offsets).await;
+
+    assert!(
+        flag.load(std::sync::atomic::Ordering::Relaxed),
+        "trim_context_pending must be set after a ContextTrimRequested notification"
     );
 }
 

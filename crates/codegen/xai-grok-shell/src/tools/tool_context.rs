@@ -254,6 +254,11 @@ pub struct ToolContext {
     /// When set, bash and subagent auto-wake synthetic prompts are suppressed.
     /// Shared `Arc` written at one chokepoint; see `SessionActor::set_goal_loop_active_resource` for the rationale.
     pub goal_loop_active_gate: Arc<std::sync::atomic::AtomicBool>,
+    /// Set by the notification bridge when the model calls the `trim_context`
+    /// tool; consumed by the session actor at the next pre-sampling point,
+    /// which runs a model-requested compaction (trigger source
+    /// `model_requested`). One request produces at most one compaction.
+    pub trim_context_pending: Arc<std::sync::atomic::AtomicBool>,
     /// Count of interruptible blocking waits the running turn is parked in (via [`BlockingWaitGuard`]).
     /// `queue_input` reads it: a prompt arriving while non-zero takes the send-now path.
     pub blocking_wait_depth: Arc<BlockingWaitState>,
@@ -348,6 +353,7 @@ impl ToolContext {
             scheduler_create_tool_name: None,
             auto_wake_enabled: true,
             goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            trim_context_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             blocking_wait_depth: Arc::new(BlockingWaitState::new()),
             task_output_token_budget: None,
             sampler_retry_only_before_output: false,
@@ -444,6 +450,7 @@ mod tests {
                 scheduler_create_tool_name: None,
                 auto_wake_enabled: true,
                 goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                trim_context_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 blocking_wait_depth: Arc::new(BlockingWaitState::new()),
                 task_output_token_budget: None,
                 sampler_retry_only_before_output: false,
