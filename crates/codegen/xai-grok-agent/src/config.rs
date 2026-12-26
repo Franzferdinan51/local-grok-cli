@@ -408,6 +408,7 @@ fn grok_build_plan_toolset() -> ToolServerConfig {
             (&search_tool::SearchTool).into(),
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
+            (&grok_build::TrimContextTool).into(),
             (&grok_build::WorkflowTool).into(),
             // Plan mode tools
             (&grok_build::EnterPlanModeTool).into(),
@@ -486,6 +487,7 @@ fn grok_build_plan_no_subagents_toolset() -> ToolServerConfig {
             (&search_tool::SearchTool).into(),
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
+            (&grok_build::TrimContextTool).into(),
             (&grok_build::WorkflowTool).into(),
             // Plan mode tools
             (&grok_build::EnterPlanModeTool).into(),
